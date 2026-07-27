@@ -1,17 +1,46 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 
-const workerSource = `export default {
-  async fetch(request, env) {
-    const response = await env.ASSETS.fetch(request);
-    if (response.status !== 404) return response;
+const indexHtml = await readFile('dist/index.html', 'utf8');
+const assetNames = await readdir('dist/assets');
+const assets = {
+  '/': { body: indexHtml, type: 'text/html; charset=utf-8' },
+  '/index.html': { body: indexHtml, type: 'text/html; charset=utf-8' }
+};
 
+for (const name of assetNames) {
+  const path = `/assets/${name}`;
+  assets[path] = {
+    body: await readFile(`dist/assets/${name}`, 'utf8'),
+    type: name.endsWith('.css')
+      ? 'text/css; charset=utf-8'
+      : 'text/javascript; charset=utf-8'
+  };
+}
+
+const workerSource = `const assets = ${JSON.stringify(assets)};
+
+export default {
+  async fetch(request) {
     const url = new URL(request.url);
-    if (request.method === "GET" && !url.pathname.includes(".")) {
-      url.pathname = "/index.html";
-      return env.ASSETS.fetch(new Request(url, request));
+    const asset = assets[url.pathname];
+    if (asset) {
+      return new Response(asset.body, {
+        headers: {
+          "content-type": asset.type,
+          "cache-control": url.pathname.startsWith("/assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache"
+        }
+      });
     }
 
-    return response;
+    if (request.method === "GET" && !url.pathname.includes(".")) {
+      return new Response(assets["/index.html"].body, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }
+      });
+    }
+
+    return new Response("Not found", { status: 404 });
   }
 };
 `;
