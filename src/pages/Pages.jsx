@@ -31,7 +31,7 @@ import {
 
 const storageKeys = {
   downtimeRecords: 'afnz-downtime-records-fresh-demo-v1',
-  machineMaster: 'afnz-machine-master-v1'
+  machineMaster: 'afnz-machine-master-v2'
 };
 
 const departmentOptions = ['Production', 'Packing', 'Treats', 'Meats'];
