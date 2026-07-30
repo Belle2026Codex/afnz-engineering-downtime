@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { historicalDowntimeRecords } from '../data/historicalDowntime.js';
+import { initialMachineMaster } from '../data/machineMaster.js';
 import {
   Activity,
   AlertCircle,
@@ -29,32 +29,12 @@ import {
   Zap
 } from 'lucide-react';
 
-const productionLines = [
-  ['Extruder 1', 'Running', '96.4%', 'Stable output across current run'],
-  ['Dryer', 'Running', '91.8%', 'Temperature trending within tolerance'],
-  ['Leepack 1', 'Attention', '84.7%', 'Intermittent film tracking checks'],
-  ['Case Sealer', 'Running', '98.1%', 'No downtime reported this shift']
-];
-
-const recentEvents = [
-  ['09:12', 'Leepack 1', 'Micro stop', 'Film alignment checked by packing operator'],
-  ['08:46', 'Extruder 1', 'Planned', 'Knife inspection completed'],
-  ['07:58', 'Dryer', 'Quality hold', 'Moisture verification in progress'],
-  ['07:21', 'Mixer', 'Unplanned', 'Feed bridge cleared by maintenance']
-];
-
 const storageKeys = {
-  downtimeRecords: 'afnz-downtime-records-v1'
+  downtimeRecords: 'afnz-downtime-records-fresh-demo-v1',
+  machineMaster: 'afnz-machine-master-v1'
 };
 
 const departmentOptions = ['Production', 'Packing', 'Treats', 'Meats'];
-const machinesByDepartment = {
-  Production: ['Extruder 1', 'Extruder 2', 'Dryer', 'Coater', 'Cooler', 'Hammermill', 'Surge Bin', 'Conveyors'],
-  Packing: ['Leepack 1', 'Leepack 2', 'Multihead Weigher', 'Checkweigher', 'Metal Detector', 'Date Coder', 'Case Sealer'],
-  Treats: ['Treat Dryer', 'Treat Cutter', 'Oven', 'Conveyor'],
-  Meats: ['Grinder', 'Mixer', 'Pump', 'Chiller']
-};
-const productionLineOptions = ['Line 1 - Extrusion', 'Line 2 - Drying', 'Line 3 - Packing', 'Treats Line', 'Meats Prep'];
 const shiftOptions = ['Shift A | 22:00 - 06:00', 'Shift B | 06:00 - 14:00', 'Shift C | 14:00 - 22:00'];
 const responsibilityOptions = [
   'Operations',
@@ -117,250 +97,6 @@ const demoUsers = {
   administrator: { name: 'AFNZ Administrator', role: 'Administrator' }
 };
 
-const demoDowntimeEvents = [
-  {
-    id: 'D-1001',
-    department: 'Production',
-    machine: 'Extruder 1',
-    product: 'AFNZ Adult Chicken 10kg',
-    initialResponsibilityCategory: 'Mechanical',
-    minutes: 42,
-    workflowStatus: 'Submitted for Supervisor Approval',
-    aiGenerated: true,
-    rcaRecommended: true,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: true,
-    confirmedCause: 'Worn drive coupling',
-    correctiveAction: 'Replace coupling and inspect alignment'
-  },
-  {
-    id: 'D-1002',
-    department: 'Packing',
-    machine: 'Leepack 1',
-    product: 'AFNZ Puppy Beef 3kg',
-    initialResponsibilityCategory: 'Operations',
-    minutes: 18,
-    workflowStatus: 'Returned for Clarification',
-    aiGenerated: false,
-    rcaRecommended: false,
-    correctiveActionOpen: false,
-    incompleteDetails: true,
-    repeatFailure: true,
-    confirmedCause: 'Film tracking setup',
-    correctiveAction: 'Retrain changeover checks'
-  },
-  {
-    id: 'D-1003',
-    department: 'Production',
-    machine: 'Dryer',
-    product: 'AFNZ Adult Lamb 15kg',
-    initialResponsibilityCategory: 'Electrical',
-    minutes: 31,
-    workflowStatus: 'Engineering Investigation',
-    aiGenerated: true,
-    rcaRecommended: true,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: false,
-    confirmedCause: 'Heater contactor fault',
-    correctiveAction: 'Replace contactor and verify load'
-  },
-  {
-    id: 'D-1004',
-    department: 'Treats',
-    machine: 'Treat Cutter',
-    product: 'AFNZ Lamb Treats 500g',
-    initialResponsibilityCategory: 'Quality',
-    minutes: 26,
-    workflowStatus: 'Corrective Actions',
-    aiGenerated: true,
-    rcaRecommended: false,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: false,
-    confirmedCause: 'Product size variation',
-    correctiveAction: 'Adjust cutter clearance'
-  },
-  {
-    id: 'D-1005',
-    department: 'Meats',
-    machine: 'Chiller',
-    product: 'AFNZ Salmon Meal Base',
-    initialResponsibilityCategory: 'Utilities',
-    minutes: 55,
-    workflowStatus: 'Corrective Actions',
-    aiGenerated: false,
-    rcaRecommended: true,
-    correctiveActionOpen: false,
-    incompleteDetails: false,
-    repeatFailure: true,
-    confirmedCause: 'Low chilled-water flow',
-    correctiveAction: 'Clean strainer and monitor pressure'
-  }
-];
-
-const historyDemoEvents = [
-  {
-    id: 'D-2001',
-    date: '2026-07-13',
-    department: 'Production',
-    machine: 'Dryer',
-    product: 'AFNZ Adult Chicken 10kg',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Instrumentation / Controls',
-    minutes: 38,
-    reporter: 'Maria Santos',
-    assignedInvestigator: 'Ethan Clarke',
-    workflowStatus: 'Engineering Investigation',
-    aiStatus: 'Generated',
-    rcaRequired: 'Yes',
-    aiGenerated: true,
-    rcaRecommended: true,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: true,
-    confirmedCause: 'Dryer discharge gate not fully closing',
-    correctiveAction: 'Inspect gate actuator, position sensor, and interlock timing'
-  },
-  {
-    id: 'D-2002',
-    date: '2026-07-13',
-    department: 'Production',
-    machine: 'Extruder 1',
-    product: 'AFNZ Adult Lamb 15kg',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Mechanical',
-    minutes: 46,
-    reporter: 'Noah Wilson',
-    assignedInvestigator: 'Priya Nair',
-    workflowStatus: 'Submitted for Supervisor Approval',
-    aiStatus: 'Generated',
-    rcaRequired: 'Yes',
-    aiGenerated: true,
-    rcaRecommended: true,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: true,
-    confirmedCause: 'Extruder overload during high-torque ramp-up',
-    correctiveAction: 'Check screw load, gearbox condition, and feed consistency'
-  },
-  {
-    id: 'D-2003',
-    date: '2026-07-12',
-    department: 'Meats',
-    machine: 'Pump',
-    product: 'AFNZ Salmon Meal Base',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Mechanical',
-    minutes: 52,
-    reporter: 'Hana Kim',
-    assignedInvestigator: 'Liam Moore',
-    workflowStatus: 'Corrective Actions',
-    aiStatus: 'Generated',
-    rcaRequired: 'Yes',
-    aiGenerated: true,
-    rcaRecommended: true,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: false,
-    confirmedCause: 'Meat pump seal failure',
-    correctiveAction: 'Replace seal kit and inspect pump pressure trend'
-  },
-  {
-    id: 'D-2004',
-    date: '2026-07-12',
-    department: 'Treats',
-    machine: 'Oven',
-    product: 'AFNZ Lamb Treats 500g',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Electrical',
-    minutes: 33,
-    reporter: 'Amelia Brown',
-    assignedInvestigator: 'Oliver Grant',
-    workflowStatus: 'Monitoring',
-    aiStatus: 'Generated',
-    rcaRequired: 'No',
-    aiGenerated: true,
-    rcaRecommended: false,
-    correctiveActionOpen: false,
-    incompleteDetails: false,
-    repeatFailure: false,
-    confirmedCause: 'Treat oven temperature control drift',
-    correctiveAction: 'Verify heater relay, temperature probe, and calibration'
-  },
-  {
-    id: 'D-2005',
-    date: '2026-07-11',
-    department: 'Packing',
-    machine: 'Leepack 1',
-    product: 'AFNZ Puppy Beef 3kg',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Operations',
-    minutes: 21,
-    reporter: 'James Lee',
-    assignedInvestigator: 'Packing Lead',
-    workflowStatus: 'Returned for Clarification',
-    aiStatus: 'Not generated',
-    rcaRequired: 'No',
-    aiGenerated: false,
-    rcaRecommended: false,
-    correctiveActionOpen: false,
-    incompleteDetails: true,
-    repeatFailure: true,
-    confirmedCause: 'Packing film jam at forming shoulder',
-    correctiveAction: 'Confirm film path and changeover checklist'
-  },
-  {
-    id: 'D-2006',
-    date: '2026-07-11',
-    department: 'Packing',
-    machine: 'Date Coder',
-    product: 'AFNZ Adult Chicken 3kg',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Instrumentation / Controls',
-    minutes: 16,
-    reporter: 'Oliver Grant',
-    assignedInvestigator: 'Controls Team',
-    workflowStatus: 'RCA',
-    aiStatus: 'Generated',
-    rcaRequired: 'No',
-    aiGenerated: true,
-    rcaRecommended: false,
-    correctiveActionOpen: true,
-    incompleteDetails: false,
-    repeatFailure: false,
-    confirmedCause: 'Date coder print-head fault',
-    correctiveAction: 'Clean head and verify print sensor'
-  },
-  {
-    id: 'D-2007',
-    date: '2026-07-10',
-    department: 'Packing',
-    machine: 'Checkweigher',
-    product: 'AFNZ Senior Lite 8kg',
-    plannedType: 'Unplanned',
-    initialResponsibilityCategory: 'Quality',
-    minutes: 27,
-    reporter: 'Priya Nair',
-    assignedInvestigator: 'QA Engineering',
-    workflowStatus: 'Closed',
-    aiStatus: 'Generated',
-    rcaRequired: 'No',
-    aiGenerated: true,
-    rcaRecommended: false,
-    correctiveActionOpen: false,
-    incompleteDetails: false,
-    repeatFailure: true,
-    confirmedCause: 'Checkweigher calibration fault',
-    correctiveAction: 'Recalibrate and confirm reject validation'
-  }
-];
-
-function fallbackValue(value, fallback = 'Not recorded in historical file') {
-  return String(value ?? '').trim() || fallback;
-}
-
 function getReferenceYear(dateValue) {
   const dateText = String(dateValue || '');
   const match = dateText.match(/\d{4}/);
@@ -410,10 +146,7 @@ function getStatusMeta(status) {
 
 function getNextReference(prefix, dateValue) {
   const year = getReferenceYear(dateValue);
-  const demoReferences = historyDemoEvents.map((record, index) => ({
-    downtimeReference: `AFNZ-DT-${getReferenceYear(record.date)}-${padSequence(index + 1)}`
-  }));
-  const records = [...demoReferences, ...readStoredArray(storageKeys.downtimeRecords, [])];
+  const records = readStoredArray(storageKeys.downtimeRecords, []);
   const matcher = new RegExp(`^${prefix}-${year}-(\\d{4})$`);
   const highest = records.reduce((max, record) => {
     const match = String(record.downtimeReference || '').match(matcher);
@@ -443,51 +176,6 @@ function updateStoredDowntimeRecord(reference, updater) {
     storageKeys.downtimeRecords,
     records.map((record) => (getDowntimeReference(record) === reference ? updater(record) : record))
   );
-}
-
-function normalizeHistoricalRecord(record, index) {
-  const flags = [];
-  const minutes = Number(record.durationMinutes);
-  const year = getReferenceYear(record.date);
-
-  if (!record.date) flags.push('Missing date');
-  if (!record.description) flags.push('Missing downtime description');
-  if (!record.startTime || !record.endTime) flags.push('Invalid time');
-  if (String(record.durationMinutes).includes('#REF!')) flags.push('Formula errors such as #REF!');
-  if (!Number.isNaN(minutes) && minutes < 0) flags.push('Negative duration');
-
-  return {
-    id: fallbackValue(record.id, `HIST-${record.sourceRow || 'Unknown'}`),
-    downtimeReference: `AFNZ-HDT-${year}-${padSequence(index + 1)}`,
-    investigationReference: `AFNZ-INV-${year}-${padSequence(index + 1)}`,
-    rcaReference: `AFNZ-RCA-${year}-${padSequence(index + 1)}`,
-    date: fallbackValue(record.date, 'Not available'),
-    department: fallbackValue(record.department, 'Not available'),
-    machine: fallbackValue(record.machine, 'Unassigned'),
-    product: fallbackValue(record.product, 'Not recorded in historical file'),
-    plannedType: fallbackValue(record.downtimeType, 'Not recorded in historical file'),
-    initialResponsibilityCategory: fallbackValue(record.subcategory || record.category, 'Not recorded in historical file'),
-    minutes: Number.isNaN(minutes) ? 0 : minutes,
-    reporter: 'Imported from Excel',
-    assignedInvestigator: 'Unassigned',
-    workflowStatus: 'Historical Record',
-    aiStatus: 'Not available',
-    rcaRequired: record.withRCA === 'Y' ? 'Yes' : record.withRCA === 'N' ? 'No' : 'Not available',
-    source: 'Historical Record',
-    sourceSheet: fallbackValue(record.sourceSheet, 'Not available'),
-    validationFlags: flags.length ? flags : ['Historical import exception applied'],
-    confirmedCause: fallbackValue(record.cause),
-    correctiveAction: fallbackValue(record.correctiveAction, 'Not available'),
-    description: fallbackValue(record.description),
-    personsInvolved: fallbackValue(record.personsInvolved, 'Not recorded in historical file'),
-    changeHistory: [
-      createAuditEntry('Historical record imported', {
-        editedBy: 'System Import',
-        userRole: 'System',
-        notes: 'Imported from AFNZ Operations Report 2026 workbook.'
-      })
-    ]
-  };
 }
 
 function normalizeApplicationRecord(record) {
@@ -520,39 +208,10 @@ function normalizeApplicationRecord(record) {
   };
 }
 
-const importedHistoricalEvents = historicalDowntimeRecords.map(normalizeHistoricalRecord);
+const importedHistoricalEvents = [];
 
 function getCombinedWorkQueueEvents() {
-  return [
-    ...historyDemoEvents.map((record, index) => ({
-      ...record,
-      workflowStatus: normalizeWorkflowStatus(record.workflowStatus),
-      downtimeReference: `AFNZ-DT-${getReferenceYear(record.date)}-${padSequence(index + 1)}`,
-      investigationReference: `AFNZ-INV-${getReferenceYear(record.date)}-${padSequence(index + 1)}`,
-      rcaReference: `AFNZ-RCA-${getReferenceYear(record.date)}-${padSequence(index + 1)}`,
-      source: 'Application Entry',
-      validationFlags: [],
-      changeHistory: [
-        createAuditEntry('Record creation', {
-          editedBy: record.reporter,
-          userRole: 'Operator',
-          dateTime: `${record.date} 08:00`,
-          notes: 'Demo downtime record created.'
-        }),
-        createAuditEntry('Status change', {
-          editedBy: 'Workflow Engine',
-          userRole: 'System',
-          dateTime: `${record.date} 08:05`,
-          field: 'workflowStatus',
-          previousValue: 'Draft',
-          newValue: normalizeWorkflowStatus(record.workflowStatus)
-        })
-      ],
-      supervisorChanges: record.supervisorChanges || []
-    })),
-    ...readStoredArray(storageKeys.downtimeRecords, []).map(normalizeApplicationRecord),
-    ...importedHistoricalEvents
-  ];
+  return readStoredArray(storageKeys.downtimeRecords, []).map(normalizeApplicationRecord);
 }
 
 function workQueuePriority(event) {
@@ -602,8 +261,7 @@ function canEditDowntimeRecord(record, user = demoUsers.operator) {
 const initialDowntimeForm = {
   reporterName: '',
   department: 'Production',
-  machine: 'Extruder 1',
-  productionLine: 'Line 1 - Extrusion',
+  machine: '',
   productSku: '',
   batchNumber: '',
   shift: 'Shift B | 06:00 - 14:00',
@@ -628,108 +286,33 @@ const initialDowntimeForm = {
   workflowStatus: 'Draft'
 };
 
-const machineProfiles = [
-  {
-    slug: 'dryer',
-    name: 'Dryer',
-    department: 'Production',
-    currentStatus: 'Under review',
-    healthScore: 68,
-    totalDowntimeMonth: 7.4,
-    failures: 6,
-    mttr: '42 min',
-    mtbf: '31 hr',
-    repeatFailureCount: 3,
-    openInvestigations: 2,
-    openCorrectiveActions: 2,
-    overdueCorrectiveActions: 1,
-    highRiskFmeaItems: 2,
-    healthReasons: ['Repeated gate closure faults within 30 days', 'High total downtime hours this month', 'Open corrective action overdue'],
-    recurringFlags: ['Same failure mode', 'Same component', 'Same alarm code', 'Failures repeated within 30 days', 'Failures repeated within 90 days'],
-    downtimeHistory: [
-      ['2026-07-13', 'AFNZ-DT-2026-0001', '38 min', 'Instrumentation / Controls', 'Dryer discharge gate not fully closing', 'Gate actuator and sensor check assigned', 'Engineering Investigation'],
-      ['2026-07-04', 'AFNZ-DT-2026-0008', '44 min', 'Mechanical', 'Gate linkage binding', 'Cleaned and lubricated linkage', 'Closed']
-    ],
-    repairs: [
-      ['2026-07-04', 'Cleaned dryer gate linkage', 'Ethan Clarke', 'None', 'Temporary', 'Gate cycled successfully', 'AFNZ-DT-2026-0008', 'AFNZ-INV-2026-0008'],
-      ['2026-06-22', 'Adjusted gate sensor bracket', 'Controls Team', 'Sensor bracket', 'Permanent', 'Position confirmed over 20 cycles', 'AFNZ-DT-2026-0009', 'AFNZ-INV-2026-0009']
-    ],
-    investigations: ['AFNZ-INV-2026-0001: Gate actuator response delay', 'AFNZ-INV-2026-0008: Linkage binding recurrence'],
-    fmea: ['High risk: discharge gate fails closed', 'Medium risk: moisture probe drift'],
-    trends: ['Downtime frequency rising over last 30 days', 'MTBF decreased from 44 hr to 31 hr']
-  },
-  {
-    slug: 'extruder-1',
-    name: 'Extruder 1',
-    department: 'Production',
-    currentStatus: 'Running',
-    healthScore: 72,
-    totalDowntimeMonth: 6.1,
-    failures: 5,
-    mttr: '39 min',
-    mtbf: '36 hr',
-    repeatFailureCount: 2,
-    openInvestigations: 1,
-    openCorrectiveActions: 2,
-    overdueCorrectiveActions: 0,
-    highRiskFmeaItems: 2,
-    healthReasons: ['Overload repeated within 90 days', 'Open corrective actions for drive inspection'],
-    recurringFlags: ['Same failure mode', 'Same repair repeated', 'Failures repeated within 90 days'],
-    downtimeHistory: [
-      ['2026-07-13', 'AFNZ-DT-2026-0002', '46 min', 'Mechanical', 'Extruder overload during high-torque ramp-up', 'Gearbox and feed checks assigned', 'Submitted for Supervisor Approval']
-    ],
-    repairs: [['2026-07-02', 'Inspected gearbox coupling', 'Maintenance', 'None', 'Temporary', 'Noise reduced after alignment check', 'AFNZ-DT-2026-0010', 'AFNZ-INV-2026-0010']],
-    investigations: ['AFNZ-INV-2026-0002: Overload during feed ramp-up'],
-    fmea: ['High risk: drive overload', 'Medium risk: feed bridging'],
-    trends: ['Overload alarms clustered around startup', 'Repeat events on high-fat SKU runs']
-  },
-  {
-    slug: 'pump',
-    name: 'Pump',
-    department: 'Meats',
-    currentStatus: 'Running',
-    healthScore: 74,
-    totalDowntimeMonth: 4.9,
-    failures: 3,
-    mttr: '52 min',
-    mtbf: '58 hr',
-    repeatFailureCount: 1,
-    openInvestigations: 1,
-    openCorrectiveActions: 1,
-    overdueCorrectiveActions: 0,
-    highRiskFmeaItems: 1,
-    healthReasons: ['Recent pump seal failure', 'Corrective action still open'],
-    recurringFlags: ['Same component', 'Failures repeated within 90 days'],
-    downtimeHistory: [['2026-07-12', 'AFNZ-DT-2026-0003', '52 min', 'Mechanical', 'Meat pump seal failure', 'Seal kit replacement assigned', 'Corrective Actions']],
-    repairs: [['2026-07-12', 'Replaced pump seal kit', 'Liam Moore', 'Seal kit', 'Permanent', 'Pressure stable after restart', 'AFNZ-DT-2026-0003', 'AFNZ-INV-2026-0003']],
-    investigations: ['AFNZ-INV-2026-0003: Pump seal failure'],
-    fmea: ['High risk: pump seal leakage'],
-    trends: ['Pressure variation before failure', 'Seal wear trend requires monitoring']
-  },
-  {
-    slug: 'leepack-1',
-    name: 'Leepack 1',
-    department: 'Packing',
-    currentStatus: 'Attention',
-    healthScore: 63,
-    totalDowntimeMonth: 8.2,
-    failures: 8,
-    mttr: '24 min',
-    mtbf: '19 hr',
-    repeatFailureCount: 5,
-    openInvestigations: 1,
-    openCorrectiveActions: 3,
-    overdueCorrectiveActions: 1,
-    highRiskFmeaItems: 1,
-    healthReasons: ['Packing film jams repeated within 30 days', 'Same repair repeated', 'Open corrective actions overdue'],
-    recurringFlags: ['Same failure mode', 'Same component', 'Same repair repeated', 'Failures repeated within 30 days', 'Failures repeated within 90 days'],
-    downtimeHistory: [['2026-07-11', 'AFNZ-DT-2026-0005', '21 min', 'Operations', 'Packing film jam at forming shoulder', 'Changeover checklist review', 'Returned for Clarification']],
-    repairs: [['2026-07-10', 'Adjusted film forming shoulder', 'Packing Lead', 'None', 'Temporary', 'Film tracked correctly for 2 hours', 'AFNZ-DT-2026-0011', 'AFNZ-INV-2026-0011']],
-    investigations: ['AFNZ-INV-2026-0005: Film tracking recurrence'],
-    fmea: ['Medium risk: film path misalignment'],
-    trends: ['Repeat jams mostly after product changeover', 'Operator setup variation suspected']
-  }
-];
+function createMachineProfile(machine) {
+  return {
+  slug: machine.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+  name: machine.name,
+  department: machine.department,
+  currentStatus: machine.status,
+  healthScore: 100,
+  totalDowntimeMonth: 0,
+  failures: 0,
+  mttr: '0 min',
+  mtbf: '0 hr',
+  repeatFailureCount: 0,
+  openInvestigations: 0,
+  openCorrectiveActions: 0,
+  overdueCorrectiveActions: 0,
+  highRiskFmeaItems: 0,
+  healthReasons: ['No downtime records have been entered yet.'],
+  recurringFlags: [],
+  downtimeHistory: [],
+  repairs: [],
+  investigations: [],
+  fmea: [],
+  trends: []
+  };
+}
+
+const machineProfiles = initialMachineMaster.map(createMachineProfile);
 
 const engineeringDemo = {
   investigator: 'Engineering review pending',
@@ -766,6 +349,17 @@ function readStoredArray(key, fallback = []) {
   } catch {
     return fallback;
   }
+}
+
+function getMachineMaster() {
+  return readStoredArray(storageKeys.machineMaster, initialMachineMaster);
+}
+
+function getActiveMachinesForDepartment(department) {
+  return getMachineMaster()
+    .filter((machine) => machine.department === department && machine.status === 'Active')
+    .map((machine) => machine.name)
+    .sort((left, right) => left.localeCompare(right));
 }
 
 function writeStoredArray(key, records) {
@@ -840,27 +434,6 @@ function Panel({ title, icon: Icon, children, action }) {
       </div>
       <div className="p-4">{children}</div>
     </section>
-  );
-}
-
-function StatusTable({ rows = productionLines }) {
-  return (
-    <div className="overflow-hidden rounded-md border border-factory-line dark:border-slate-700">
-      <div className="grid grid-cols-[1.3fr_0.8fr_0.8fr] bg-factory-panel px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400 sm:grid-cols-[1.4fr_0.8fr_0.8fr_1.2fr]">
-        <span>Area</span>
-        <span>Status</span>
-        <span>Availability</span>
-        <span className="hidden sm:block">Note</span>
-      </div>
-      {rows.map(([area, status, metric, note]) => (
-        <div key={area + note} className="grid grid-cols-[1.3fr_0.8fr_0.8fr] border-t border-factory-line px-3 py-3 text-sm dark:border-slate-700 sm:grid-cols-[1.4fr_0.8fr_0.8fr_1.2fr]">
-          <span className="font-medium text-factory-ink dark:text-white">{area}</span>
-          <span className={status === 'Attention' ? 'text-factory-red' : 'text-factory-green'}>{status}</span>
-          <span>{metric}</span>
-          <span className="hidden text-slate-500 dark:text-slate-400 sm:block">{note}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -1540,7 +1113,8 @@ export function AccessDenied() {
 }
 
 function getEngineeringPerformanceRows(events) {
-  return ['Ethan Clarke', 'Priya Nair', 'Liam Moore', 'Oliver Grant', 'Controls Team'].map((engineer) => {
+  const engineers = [...new Set(events.map((event) => event.assignedInvestigator).filter((name) => name && name !== 'Unassigned'))];
+  return engineers.map((engineer) => {
     const jobs = events.filter((event) => event.assignedInvestigator === engineer);
     return [
       engineer,
@@ -1563,10 +1137,10 @@ export function EngineeringPerformance() {
         <StatCard icon={Wrench} label="Jobs Assigned" value={rows.reduce((total, row) => total + Number(row[1]), 0)} note="Current Engineering workload" tone="teal" />
         <StatCard icon={Timer} label="Cases Waiting" value={rows.reduce((total, row) => total + Number(row[7]), 0)} note="Open Engineering queue" tone="amber" />
         <StatCard icon={History} label="Repeat After Repair" value={rows.reduce((total, row) => total + Number(row[5]), 0)} note="Cases requiring review" tone="red" />
-        <StatCard icon={CheckCircle2} label="First-Time Fix" value="84%" note="Demo operational KPI" tone="green" />
+        <StatCard icon={CheckCircle2} label="First-Time Fix" value="0%" note="No completed Engineering cases" tone="green" />
       </div>
       <Panel title="Engineer Workload and Delivery" icon={BarChart3}>
-        <RankingTable columns={['Engineer', 'Jobs Assigned', 'Avg Response', 'Avg Repair', 'Avg RCA', 'Repeat After Repair', 'First-Time Fix', 'Cases Waiting']} rows={rows} />
+        {rows.length ? <RankingTable columns={['Engineer', 'Jobs Assigned', 'Avg Response', 'Avg Repair', 'Avg RCA', 'Repeat After Repair', 'First-Time Fix', 'Cases Waiting']} rows={rows} /> : <ChartEmpty />}
       </Panel>
     </ShellPage>
   );
@@ -1604,7 +1178,10 @@ export function MachineAvailability() {
   const allEvents = importedHistoricalEvents.length ? importedHistoricalEvents : getCombinedWorkQueueEvents();
   const years = [...new Set(allEvents.map(getDashboardDate).filter(Boolean).map((date) => date.getFullYear()))].sort((a, b) => b - a);
   const [filters, setFilters] = useState({ department: 'All', machine: 'All', week: 'All', month: 'All', year: String(years[0] || new Date().getFullYear()) });
-  const availableMachines = [...new Set(allEvents.filter((event) => filters.department === 'All' || event.department === filters.department).map((event) => event.machine || 'Unassigned'))].sort();
+  const availableMachines = getMachineMaster()
+    .filter((machine) => machine.status === 'Active' && (filters.department === 'All' || machine.department === filters.department))
+    .map((machine) => machine.name)
+    .sort((left, right) => left.localeCompare(right));
   const filteredEvents = useMemo(() => allEvents.filter((event) => {
     const date = getDashboardDate(event);
     if (!date || (filters.department !== 'All' && event.department !== filters.department) || (filters.machine !== 'All' && (event.machine || 'Unassigned') !== filters.machine)) return false;
@@ -1613,7 +1190,7 @@ export function MachineAvailability() {
     return filters.week === 'All' || getWeekLabel(date) === filters.week;
   }), [allEvents, filters]);
   const totalMinutes = sumMinutes(filteredEvents);
-  const plantAvailability = getAvailability(totalMinutes, getPeriodMinutes(filteredEvents));
+  const plantAvailability = filteredEvents.length ? getAvailability(totalMinutes, getPeriodMinutes(filteredEvents)) : 0;
   const weekly = buildAvailabilityTrend(filteredEvents, 'Weekly');
   const monthly = buildAvailabilityTrend(filteredEvents, 'Monthly');
   const ytd = buildAvailabilityTrend(filteredEvents.filter((event) => {
@@ -1638,7 +1215,7 @@ export function MachineAvailability() {
         <ExecutiveKpiCard icon={Gauge} label="Consolidated Plant Availability" value={`${plantAvailability.toFixed(1)}%`} note={`${durationText(totalMinutes)} downtime`} tone="green" to={buildWorkQueueLink(linkParams)} />
         {departmentOptions.map((department) => {
           const events = filteredEvents.filter((event) => event.department === department);
-          const availability = getAvailability(sumMinutes(events), Math.max(getPeriodMinutes(events), 7 * 24 * 60));
+          const availability = events.length ? getAvailability(sumMinutes(events), Math.max(getPeriodMinutes(events), 7 * 24 * 60)) : 0;
           return <ExecutiveKpiCard key={department} icon={Building2} label={department} value={`${availability.toFixed(1)}%`} note="Machine availability" to={buildWorkQueueLink({ ...linkParams, department })} />;
         })}
       </div>
@@ -1679,9 +1256,9 @@ export function Dashboard() {
   const plannedDowntimeMinutes = sumMinutes(dashboardEvents.filter(isPlannedDowntime));
   const unplannedDowntimeMinutes = Math.max(totalDowntimeMinutes - plannedDowntimeMinutes, 0);
   const plannedOperatingMinutes = getPeriodMinutes(dashboardEvents);
-  const machineAvailability = getAvailability(totalDowntimeMinutes, plannedOperatingMinutes);
+  const machineAvailability = dashboardEvents.length ? getAvailability(totalDowntimeMinutes, plannedOperatingMinutes) : 0;
   const downtimePercent = plannedOperatingMinutes ? (totalDowntimeMinutes / plannedOperatingMinutes) * 100 : 0;
-  const actualProductionHours = Math.max((plannedOperatingMinutes - totalDowntimeMinutes) / 60, 0);
+  const actualProductionHours = dashboardEvents.length ? Math.max((plannedOperatingMinutes - totalDowntimeMinutes) / 60, 0) : 0;
   const openDowntimes = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) !== 'Closed' && event.workflowStatus !== 'Historical Record').length;
   const pendingSupervisor = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Submitted for Supervisor Approval').length;
   const engineeringQueue = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Engineering Investigation').length;
@@ -1704,7 +1281,7 @@ export function Dashboard() {
   const departmentAvailabilityRows = departmentOptions.map((department) => {
     const departmentEvents = dashboardEvents.filter((event) => event.department === department);
     const departmentMinutes = sumMinutes(departmentEvents);
-    const availability = getAvailability(departmentMinutes, Math.max(getPeriodMinutes(departmentEvents), 7 * 24 * 60));
+    const availability = departmentEvents.length ? getAvailability(departmentMinutes, Math.max(getPeriodMinutes(departmentEvents), 7 * 24 * 60)) : 0;
     return [department, availability];
   });
   const machineHealthRows = [...machineProfiles]
@@ -1722,18 +1299,18 @@ export function Dashboard() {
     ['Overdue', machineProfiles.reduce((total, machine) => total + machine.overdueCorrectiveActions, 0)],
     ['RCA In Progress', filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'RCA In Progress').length]
   ];
-  const pmCompletion = Math.max(0, 100 - machineProfiles.reduce((total, machine) => total + machine.overdueCorrectiveActions, 0) * 8);
+  const pmCompletion = dashboardEvents.length ? Math.max(0, 100 - machineProfiles.reduce((total, machine) => total + machine.overdueCorrectiveActions, 0) * 8) : 0;
   const rcaClosure = filteredAllEvents.length ? Math.round((filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Closed').length / filteredAllEvents.length) * 100) : 0;
-  const aiInsights = [
-    `${machineRows[0]?.[0] || 'No machine'} is the highest downtime contributor in the imported history.`,
+  const aiInsights = dashboardEvents.length ? [
+    `${machineRows[0]?.[0] || 'No machine'} is the highest downtime contributor.`,
     `${responsibilityRows[0]?.[0] || 'Operations'} is the leading responsibility category by downtime minutes.`,
-    `Current calculated downtime rate is ${downtimePercent.toFixed(1)}% across the historical operating period.`,
-    openRca > 0 ? `${openRca} records are flagged for RCA review or recommendation.` : 'No open RCA flags detected in the current demo view.'
-  ];
+    `Current calculated downtime rate is ${downtimePercent.toFixed(1)}%.`,
+    openRca > 0 ? `${openRca} records are flagged for RCA review or recommendation.` : 'No open RCA flags detected.'
+  ] : ['No downtime records have been entered yet.'];
   const searchRows = buildGlobalSearchRows(filteredAllEvents, globalSearch);
   const todayEvents = filteredAllEvents.filter((event) => event.date === '2026-07-13');
   const dailyDowntime = sumMinutes(todayEvents);
-  const dailyAvailability = getAvailability(dailyDowntime, 24 * 60);
+  const dailyAvailability = todayEvents.length ? getAvailability(dailyDowntime, 24 * 60) : 0;
   const longestDowntime = [...todayEvents].sort((a, b) => (b.minutes || 0) - (a.minutes || 0))[0];
   const supervisorAging = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Submitted for Supervisor Approval');
   const engineeringAging = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Engineering Investigation');
@@ -1743,6 +1320,17 @@ export function Dashboard() {
 
   return (
     <ShellPage title="Executive Operations Dashboard" eyebrow="AFNZ reliability and production performance">
+      {!allEvents.length ? (
+        <div className="flex flex-col gap-3 rounded-md border border-factory-line bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-semibold text-factory-ink dark:text-white">No downtime records have been entered yet.</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Dashboard statistics will populate automatically after the first downtime event is submitted.</p>
+          </div>
+          <Link to="/record-downtime" className="inline-flex items-center justify-center gap-2 rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white">
+            <Plus size={17} /> Start by creating your first downtime record
+          </Link>
+        </div>
+      ) : null}
       <Panel title="Dashboard Filters" icon={Search}>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           <FormField label="Department">
@@ -1791,7 +1379,7 @@ export function Dashboard() {
         <div className="grid gap-3 lg:grid-cols-[360px_1fr]">
           <input className={inputClass} value={globalSearch} onChange={(event) => setGlobalSearch(event.target.value)} placeholder="Search reference, machine, department, product, batch, reporter, engineer, symptoms, RCA, FMEA, corrective actions" />
           <div className="rounded-md bg-factory-panel p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            Searches imported historical records and newly encoded downtime cases.
+            Searches downtime records created in this demonstration environment.
           </div>
         </div>
         {searchRows.length ? (
@@ -1810,10 +1398,10 @@ export function Dashboard() {
       <div className="rounded-lg border border-factory-line bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr_0.9fr]">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-teal dark:text-cyan-300">Operations Report 2026</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-teal dark:text-cyan-300">Demo Environment</p>
             <h2 className="mt-2 text-xl font-semibold text-factory-ink dark:text-white">Executive downtime performance</h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Dashboard is calculated from filtered imported historical downtime records and merged local workflow records for RCA, engineering, and repeat-failure status.
+              Dashboard metrics are calculated from downtime records created in this demonstration environment.
             </p>
           </div>
           <div className="rounded-md bg-factory-panel p-4 dark:bg-slate-800">
@@ -1967,7 +1555,7 @@ export function RecordDowntime() {
     setForm((current) => {
       const next = { ...current, [field]: value };
       if (field === 'department') {
-        next.machine = machinesByDepartment[value][0];
+        next.machine = getActiveMachinesForDepartment(value)[0] || '';
       }
       if (field === 'ongoing' && value) {
         next.endDateTime = '';
@@ -2096,7 +1684,7 @@ export function RecordDowntime() {
     setLatestSubmitted((current) => ({ ...current, aiStatus: 'Generated', aiGenerated: true, aiAnalysis: analysis }));
   }
 
-  const currentMachines = machinesByDepartment[form.department];
+  const currentMachines = getActiveMachinesForDepartment(form.department);
 
   return (
     <ShellPage title="Record Downtime" eyebrow="Operator reporting and preliminary analysis">
@@ -2114,12 +1702,8 @@ export function RecordDowntime() {
               </FormField>
               <FormField label="Machine" required help="Machine list filters by affected department." error={validationErrors.machine}>
                 <select className={inputClass} value={form.machine} onChange={(event) => updateField('machine', event.target.value)} required>
+                  <option value="">{currentMachines.length ? 'Select machine' : 'No active machines in this department'}</option>
                   {currentMachines.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              </FormField>
-              <FormField label="Production Line">
-                <select className={inputClass} value={form.productionLine} onChange={(event) => updateField('productionLine', event.target.value)}>
-                  {productionLineOptions.map((option) => <option key={option}>{option}</option>)}
                 </select>
               </FormField>
               <FormField label="Shift">
@@ -2532,7 +2116,14 @@ export function DowntimeHistory() {
               </tr>
             </thead>
             <tbody>
-              {sortedEvents.map((event) => (
+              {!sortedEvents.length ? (
+                <tr>
+                  <td colSpan="16" className="py-12 text-center">
+                    <div className="font-semibold text-factory-ink dark:text-white">No downtime records have been entered yet.</div>
+                    <Link to="/record-downtime" className="mt-2 inline-flex text-sm font-semibold text-factory-teal hover:underline dark:text-cyan-300">Start by creating your first downtime record.</Link>
+                  </td>
+                </tr>
+              ) : sortedEvents.map((event) => (
                 <tr
                   key={event.downtimeReference || event.id}
                   onClick={() => navigate(`/downtime-case/${event.downtimeReference}`)}
@@ -2642,7 +2233,7 @@ function DowntimeEditPanel({ record, onRecordUpdate }) {
     batchNumber: record.batchNumber || '',
     whatHappened: record.whatHappened || record.description || '',
     note: '',
-    updatedBy: record.reporter || record.reporterName || 'Maria Santos',
+    updatedBy: record.reporter || record.reporterName || demoUsers.operator.name,
     userRole: 'Operator'
   });
 
@@ -2657,7 +2248,7 @@ function DowntimeEditPanel({ record, onRecordUpdate }) {
   function updateDraft(field, value) {
     setDraft((current) => {
       const next = { ...current, [field]: value };
-      if (field === 'department') next.machine = machinesByDepartment[value]?.[0] || '';
+      if (field === 'department') next.machine = getActiveMachinesForDepartment(value)[0] || '';
       return next;
     });
   }
@@ -2712,7 +2303,7 @@ function DowntimeEditPanel({ record, onRecordUpdate }) {
     setDraft((current) => ({ ...current, note: '' }));
   }
 
-  const currentMachines = machinesByDepartment[draft.department] || [];
+  const currentMachines = getActiveMachinesForDepartment(draft.department);
 
   return (
     <div className="space-y-4">
@@ -3412,227 +3003,12 @@ export function DowntimeCase() {
 }
 
 export function SupervisorReview() {
-  const [review, setReview] = useState({
-    comments: '',
-    priority: 'Normal',
-    urgent: false,
-    status: 'Submitted for Supervisor Approval',
-    approvedBy: '',
-    approvalDateTime: '',
-    assignedEngineering: '',
-    correctedMachine: 'Extruder 1',
-    correctedResponsibility: 'Mechanical',
-    correctedStart: '08:14',
-    correctedDescription: 'Extruder tripped during high-torque ramp-up while feeding Adult Lamb 15kg. Supervisor verified time and machine against the production log.'
-  });
-  const [error, setError] = useState('');
-  const [auditTrail, setAuditTrail] = useState([
-    ['09:13', 'Maria Santos', 'Created Downtime', '', '', ''],
-    ['09:18', 'Maria Santos', 'Submitted for Approval', 'Status', 'Draft', 'Submitted for Supervisor Approval']
-  ]);
-
-  const report = {
-    eventNumber: 'AFNZ-DT-2026-0002',
-    reporter: 'Noah Wilson',
-    department: 'Production',
-    machine: 'Extruder 1',
-    product: 'AFNZ Adult Lamb 15kg',
-    batchNumber: 'B-AL15-0713',
-    start: '2026-07-13 06:42',
-    end: '2026-07-13 07:28',
-    duration: '46 min',
-    persons: 'Noah Wilson, Ethan Clarke',
-    description: 'Extruder tripped during high-torque ramp-up while feeding Adult Lamb 15kg.',
-    observations: 'Motor trip alarm, high load trend, product feed uneven before stop.',
-    immediateAction: 'Stopped feed, isolated machine, cleared visible product build-up, called maintenance.',
-    attachments: 'drive-panel.jpg, feed-throat-video.mp4',
-    completeness: 92
-  };
-
-  function updateReview(field, value) {
-    setReview((current) => ({ ...current, [field]: value }));
-    setError('');
-  }
-
-  function approve() {
-    const approvedAt = new Date().toLocaleString();
-    setReview((current) => ({
-      ...current,
-      status: 'Engineering Investigation',
-      approvedBy: current.approvedBy || 'Production Supervisor',
-      approvalDateTime: approvedAt
-    }));
-    setAuditTrail((current) => [...current, ['09:25', review.approvedBy || 'Production Supervisor', 'Approved Record', 'Status', 'Submitted for Supervisor Approval', 'Engineering Investigation']]);
-  }
-
-  function editAndApprove() {
-    const supervisor = review.approvedBy || 'Production Supervisor';
-    const approvedAt = new Date().toLocaleString();
-    setReview((current) => ({
-      ...current,
-      status: 'Engineering Investigation',
-      approvedBy: supervisor,
-      approvalDateTime: approvedAt
-    }));
-    setAuditTrail((current) => [
-      ...current,
-      ['09:22', supervisor, 'Changed Machine', 'Machine', 'Dryer', review.correctedMachine],
-      ['09:23', supervisor, 'Changed Start Time', 'Start Time', '08:11', review.correctedStart],
-      ['09:24', supervisor, 'Changed Responsibility', 'Responsibility', 'Unknown / To Be Investigated', review.correctedResponsibility],
-      ['09:25', supervisor, 'Approved Record', 'Status', 'Submitted for Supervisor Approval', 'Engineering Investigation']
-    ]);
-  }
-
-  function returnForClarification() {
-    if (!review.comments.trim()) {
-      setError('Supervisor comment is required when returning a report for clarification.');
-      return;
-    }
-    setReview((current) => ({ ...current, status: 'Returned for Clarification' }));
-    setAuditTrail((current) => [...current, ['09:25', review.approvedBy || 'Production Supervisor', 'Returned for Clarification', 'Status', 'Submitted for Supervisor Approval', 'Returned for Clarification']]);
-  }
-
-  function assignEngineering() {
-    if (review.status !== 'Engineering Investigation') {
-      setError('Supervisor approval is required before assigning Engineering.');
-      return;
-    }
-    setReview((current) => ({
-      ...current,
-      status: 'Engineering Investigation',
-      assignedEngineering: current.assignedEngineering || 'Reliability Engineering'
-    }));
-  }
-
   return (
-    <ShellPage title="Supervisor Review" eyebrow="Production approval gate">
-      <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
-        <Panel title="Operator Report" icon={ClipboardList}>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {[
-              ['Downtime reference', report.eventNumber],
-              ['Department', report.department],
-              ['Machine', report.machine],
-              ['Product / SKU', report.product],
-              ['Batch Number', report.batchNumber],
-              ['Downtime start', report.start],
-              ['Downtime end', report.end],
-              ['Duration', report.duration],
-              ['Persons involved', report.persons],
-              ['Attachments', report.attachments]
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-md bg-factory-panel p-3 dark:bg-slate-800">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</div>
-                <div className="mt-1 text-sm font-semibold text-factory-ink dark:text-white">{value}</div>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 grid gap-4 lg:grid-cols-3">
-            <div className="rounded-md bg-factory-panel p-3 dark:bg-slate-800">
-              <div className="text-sm font-semibold">Event description</div>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{report.description}</p>
-            </div>
-            <div className="rounded-md bg-factory-panel p-3 dark:bg-slate-800">
-              <div className="text-sm font-semibold">Observations</div>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{report.observations}</p>
-            </div>
-            <div className="rounded-md bg-factory-panel p-3 dark:bg-slate-800">
-              <div className="text-sm font-semibold">Immediate action</div>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{report.immediateAction}</p>
-            </div>
-          </div>
-        </Panel>
-
-        <aside className="space-y-5">
-          <Panel title="Completeness" icon={CheckCircle2}>
-            <div className="text-4xl font-semibold text-factory-ink dark:text-white">{report.completeness}%</div>
-            <div className="mt-3 h-2 rounded-full bg-factory-panel dark:bg-slate-800">
-              <div className="h-2 rounded-full bg-factory-teal" style={{ width: `${report.completeness}%` }} />
-            </div>
-            <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Ready for supervisor decision, with Engineering locked until approval.</p>
-          </Panel>
-
-          <Panel title="Supervisor Actions" icon={ShieldCheck}>
-            <div className="space-y-3">
-              <FormField label="Add Review Comments">
-                <textarea className={`${inputClass} min-h-24 resize-y`} value={review.comments} onChange={(event) => updateReview('comments', event.target.value)} placeholder="Required when returning for clarification." />
-              </FormField>
-              <FormField label="Correct Machine">
-                <select className={inputClass} value={review.correctedMachine} onChange={(event) => updateReview('correctedMachine', event.target.value)}>
-                  {machinesByDepartment.Production.map((machine) => <option key={machine}>{machine}</option>)}
-                </select>
-              </FormField>
-              <FormField label="Correct Responsibility">
-                <select className={inputClass} value={review.correctedResponsibility} onChange={(event) => updateReview('correctedResponsibility', event.target.value)}>
-                  {responsibilityOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              </FormField>
-              <FormField label="Correct Start Time">
-                <input className={inputClass} value={review.correctedStart} onChange={(event) => updateReview('correctedStart', event.target.value)} />
-              </FormField>
-              <FormField label="Correct Description">
-                <textarea className={`${inputClass} min-h-24 resize-y`} value={review.correctedDescription} onChange={(event) => updateReview('correctedDescription', event.target.value)} />
-              </FormField>
-              <FormField label="Change Priority">
-                <select className={inputClass} value={review.priority} onChange={(event) => updateReview('priority', event.target.value)}>
-                  <option>Low</option>
-                  <option>Normal</option>
-                  <option>High</option>
-                  <option>Critical</option>
-                </select>
-              </FormField>
-              <label className="flex items-center gap-2 rounded-md border border-factory-line px-3 py-2 text-sm font-semibold dark:border-slate-700">
-                <input type="checkbox" checked={review.urgent} onChange={(event) => updateReview('urgent', event.target.checked)} />
-                <span>Mark Urgent Escalation</span>
-              </label>
-              <FormField label="Approved by">
-                <input className={inputClass} value={review.approvedBy} onChange={(event) => updateReview('approvedBy', event.target.value)} placeholder="Production Supervisor" />
-              </FormField>
-              <FormField label="Assign Engineering">
-                <input className={inputClass} value={review.assignedEngineering} onChange={(event) => updateReview('assignedEngineering', event.target.value)} placeholder="Reliability Engineering" />
-              </FormField>
-              {error ? <div className="rounded-md bg-red-50 p-2 text-sm font-semibold text-red-700 dark:bg-red-400/10 dark:text-red-300">{error}</div> : null}
-              <div className="grid gap-2">
-                <button type="button" onClick={approve} className="rounded-md bg-factory-teal px-3 py-2 text-sm font-semibold text-white">Approve</button>
-                <button type="button" onClick={editAndApprove} className="rounded-md bg-factory-ink px-3 py-2 text-sm font-semibold text-white dark:bg-slate-700">Edit & Approve</button>
-                <button type="button" onClick={returnForClarification} className="rounded-md border border-factory-line px-3 py-2 text-sm font-semibold text-factory-steel dark:border-slate-700 dark:text-slate-200">Return for Clarification</button>
-                <button type="button" onClick={assignEngineering} className="rounded-md bg-factory-ink px-3 py-2 text-sm font-semibold text-white dark:bg-slate-700">Assign Engineering</button>
-              </div>
-            </div>
-          </Panel>
-
-          <Panel title="Review Outcome" icon={History}>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between gap-3"><span>Status</span><strong className="text-right">{review.status}</strong></div>
-              <div className="flex justify-between gap-3"><span>Priority</span><strong>{review.priority}</strong></div>
-              <div className="flex justify-between gap-3"><span>Urgent</span><strong>{review.urgent ? 'Yes' : 'No'}</strong></div>
-              <div className="flex justify-between gap-3"><span>Approved by</span><strong className="text-right">{review.approvedBy || 'Pending'}</strong></div>
-              <div className="flex justify-between gap-3"><span>Approval date</span><strong className="text-right">{review.approvalDateTime || 'Pending'}</strong></div>
-            </div>
-          </Panel>
-        </aside>
-      </div>
-      <Panel title="Audit Trail" icon={History}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-factory-line text-xs uppercase tracking-wide text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                <th className="py-3 pr-3">Date & Time</th>
-                <th className="py-3 pr-3">User</th>
-                <th className="py-3 pr-3">Action</th>
-                <th className="py-3 pr-3">Field Changed</th>
-                <th className="py-3 pr-3">Old Value</th>
-                <th className="py-3 pr-3">New Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              {auditTrail.map((row) => (
-                <tr key={row.join('-')} className="border-b border-factory-line dark:border-slate-700">
-                  {row.map((cell, index) => <td key={index} className="py-3 pr-3">{cell || '-'}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <ShellPage title="Supervisor Review" eyebrow="Production supervisor approval queue">
+      <Panel title="Supervisor Review Queue" icon={ShieldCheck}>
+        <div className="py-10 text-center">
+          <div className="font-semibold text-factory-ink dark:text-white">No downtime records are awaiting supervisor review.</div>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Submitted operator reports will appear here.</p>
         </div>
       </Panel>
     </ShellPage>
@@ -3708,99 +3084,108 @@ export function RootCauseAnalysis() {
 
 export function Reports() {
   const workQueueEvents = getCombinedWorkQueueEvents();
-  const sourceMinutes = countBy(workQueueEvents, 'source');
   const departmentMinutes = countBy(workQueueEvents, 'department');
-  const historicalCount = workQueueEvents.filter((event) => event.source === 'Historical Record').length;
-  const directCount = workQueueEvents.length - historicalCount;
+  const plannedCount = workQueueEvents.filter(isPlannedDowntime).length;
+  const closedCount = workQueueEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Closed').length;
 
   return (
     <ShellPage title="Reports" eyebrow="Operational reporting">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={FileText} label="Application Entries" value={directCount} note="Direct downtime records" />
-        <StatCard icon={History} label="Historical Records" value={historicalCount} note="Operations Report 2026 workbook" tone="amber" />
-        <StatCard icon={Timer} label="Imported Minutes" value={`${sourceMinutes['Historical Record'] || 0} min`} note="Historical Record labelled records" tone="teal" />
-        <StatCard icon={AlertCircle} label="Import Flags" value={importedHistoricalEvents.flatMap((event) => event.validationFlags).length} note="Records still flagged for review" tone="red" />
+        <StatCard icon={FileText} label="Total Downtime Records" value={workQueueEvents.length} note="Application downtime records" />
+        <StatCard icon={CalendarClock} label="Planned Events" value={plannedCount} note="Planned downtime records" tone="amber" />
+        <StatCard icon={AlertCircle} label="Unplanned Events" value={workQueueEvents.length - plannedCount} note="Unplanned downtime records" tone="red" />
+        <StatCard icon={CheckCircle2} label="Closed Cases" value={closedCount} note="Completed workflow cases" tone="green" />
       </div>
       <Panel title="Downtime by Department" icon={BarChart3}>
-        <BarList data={departmentMinutes} />
+        {workQueueEvents.length ? <BarList data={departmentMinutes} /> : <ChartEmpty />}
       </Panel>
     </ShellPage>
   );
 }
 
 export function Machines() {
+  const [machines, setMachines] = useState(() => getMachineMaster());
+  const [editingId, setEditingId] = useState('');
+  const [draft, setDraft] = useState({ name: '', department: 'Production', status: 'Active' });
+
+  const persistMachines = (next) => {
+    setMachines(next);
+    writeStoredArray(storageKeys.machineMaster, next);
+  };
+
+  const resetDraft = () => {
+    setEditingId('');
+    setDraft({ name: '', department: 'Production', status: 'Active' });
+  };
+
+  const saveMachine = (event) => {
+    event.preventDefault();
+    if (!draft.name.trim()) return;
+    if (editingId) {
+      persistMachines(machines.map((machine) => machine.id === editingId ? { ...machine, name: draft.name.trim(), department: draft.department, status: draft.status } : machine));
+    } else {
+      persistMachines([...machines, { id: `machine-${Date.now()}`, name: draft.name.trim(), department: draft.department, status: draft.status }]);
+    }
+    resetDraft();
+  };
+
+  const editMachine = (machine) => {
+    setEditingId(machine.id);
+    setDraft({ name: machine.name, department: machine.department, status: machine.status });
+  };
+
+  const toggleMachine = (machine) => {
+    const status = machine.status === 'Active' ? 'Inactive' : 'Active';
+    persistMachines(machines.map((item) => item.id === machine.id ? { ...item, status } : item));
+  };
+
   return (
-    <ShellPage title="Machines" eyebrow="Asset register">
-      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        {machineProfiles.map((machine) => {
-          const intelligence = getMachineIntelligence(machine);
-          return (
-            <article key={machine.slug} className="rounded-lg border border-factory-line bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{machine.department}</div>
-                  <h2 className="mt-1 text-lg font-semibold text-factory-ink dark:text-white">{machine.name}</h2>
-                </div>
-                <div className={`rounded-md px-2 py-1 text-sm font-semibold ${machine.healthScore < 70 ? 'bg-red-100 text-red-700 dark:bg-red-400/10 dark:text-red-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300'}`}>
-                  {machine.healthScore}
-                </div>
-              </div>
-              <div className="mt-4 h-2 rounded-full bg-factory-panel dark:bg-slate-800">
-                <div className={`h-2 rounded-full ${machine.healthScore < 70 ? 'bg-factory-red' : 'bg-factory-teal'}`} style={{ width: `${machine.healthScore}%` }} />
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                {[
-                  ['Health Score', `${machine.healthScore}%`],
-                  ['Current Status', machine.currentStatus],
-                  ['Last Downtime', intelligence.lastDowntime],
-                  ['Downtimes This Year', intelligence.downtimesThisYear],
-                  ['Repeat Failures', machine.repeatFailureCount],
-                  ['Open RCA', intelligence.openRca],
-                  ['Average Repair Time (MTTR)', intelligence.averageRepairTime],
-                  ['MTBF', machine.mtbf],
-                  ['Most Common Failure', intelligence.mostCommonFailure],
-                  ['Most Common Root Cause', intelligence.mostCommonRootCause],
-                  ['Preventive Maintenance Due', intelligence.pmDue]
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-md bg-factory-panel p-2 dark:bg-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
-                    <div className="mt-1 font-semibold text-factory-ink dark:text-white">{value}</div>
-                  </div>
-                ))}
-              </div>
-              <Link to={`/machines/${machine.slug}`} className="mt-4 inline-flex w-full justify-center rounded-md bg-factory-teal px-3 py-2 text-sm font-semibold text-white">
-                View Full History
-              </Link>
-            </article>
-          );
-        })}
-      </div>
+    <ShellPage title="Machines" eyebrow="Machine master administration">
+      <Panel title={editingId ? 'Edit Machine' : 'Add Machine'} icon={Wrench}>
+        <form onSubmit={saveMachine} className="grid gap-4 md:grid-cols-[1fr_220px_180px_auto]">
+          <FormField label="Machine Name" required><input className={inputClass} value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Machine name" required /></FormField>
+          <FormField label="Department" required><select className={inputClass} value={draft.department} onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))}>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></FormField>
+          <FormField label="Status" required><select className={inputClass} value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}><option>Active</option><option>Inactive</option></select></FormField>
+          <div className="flex items-end gap-2"><button type="submit" className="inline-flex items-center gap-2 rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> {editingId ? 'Save' : 'Add Machine'}</button>{editingId ? <button type="button" onClick={resetDraft} className="rounded-md border border-factory-line p-2.5 text-slate-600 dark:border-slate-700 dark:text-slate-300" aria-label="Cancel editing"><X size={18} /></button> : null}</div>
+        </form>
+      </Panel>
+      <Panel title="Machine Master" icon={Factory}>
+        {!machines.length ? (
+          <div className="py-8 text-center"><div className="font-semibold text-factory-ink dark:text-white">No machines have been imported yet.</div><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Import the Equipment Mapping workbook or add a machine above.</p></div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left text-sm">
+              <thead><tr className="border-b border-factory-line text-xs uppercase tracking-wide text-slate-500 dark:border-slate-700 dark:text-slate-400"><th className="py-3 pr-3">Machine Name</th><th className="py-3 pr-3">Department</th><th className="py-3 pr-3">Status</th><th className="py-3 pr-3">Actions</th></tr></thead>
+              <tbody>{machines.map((machine) => (
+                <tr key={machine.id} className="border-b border-factory-line dark:border-slate-700">
+                  <td className="py-3 pr-3 font-semibold text-factory-ink dark:text-white">{machine.name}</td>
+                  <td className="py-3 pr-3">{machine.department}</td>
+                  <td className="py-3 pr-3"><span className={`rounded-md px-2 py-1 text-xs font-semibold ${machine.status === 'Active' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>{machine.status}</span></td>
+                  <td className="py-3 pr-3"><div className="flex gap-2"><button type="button" onClick={() => editMachine(machine)} className="rounded-md border border-factory-line p-2 text-factory-teal dark:border-slate-700" aria-label={`Edit ${machine.name}`}><Pencil size={16} /></button><button type="button" onClick={() => toggleMachine(machine)} className="rounded-md border border-factory-line px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">{machine.status === 'Active' ? 'Deactivate' : 'Activate'}</button><Link to={`/machines/${createMachineProfile(machine).slug}`} className="rounded-md border border-factory-line px-3 py-2 text-xs font-semibold text-factory-teal dark:border-slate-700">History</Link></div></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
     </ShellPage>
   );
 }
 
 export function MachineProfile() {
   const { machineId } = useParams();
-  const machine = machineProfiles.find((item) => item.slug === machineId) ?? machineProfiles[0];
+  const machine = getMachineMaster().map(createMachineProfile).find((item) => item.slug === machineId);
   const [activeTab, setActiveTab] = useState('Downtime History');
   const tabs = ['Downtime History', 'Repairs and Actions', 'Investigations', 'FMEA', 'Trends'];
-  const importedMachineHistory = importedHistoricalEvents
-    .filter((event) => event.machine === machine.name)
-    .map((event) => [
-      event.date || 'Not available',
-      event.id,
-      `${event.minutes} min`,
-      event.initialResponsibilityCategory || 'Not recorded in historical file',
-      event.confirmedCause || 'Not recorded in historical file',
-      event.correctiveAction || 'Not available',
-      'Historical Record'
-    ]);
-  const machineHistoryRows = [...machine.downtimeHistory, ...importedMachineHistory];
+  if (!machine) {
+    return <ShellPage title="Machine Profile" eyebrow="Machine master"><Panel title="Machine not found" icon={AlertCircle}><p className="text-sm text-slate-500 dark:text-slate-400">This machine is not available in the current Machine Master.</p></Panel></ShellPage>;
+  }
+  const machineHistoryRows = getCombinedWorkQueueEvents().filter((event) => event.machine === machine.name).map((event) => [event.date, event.downtimeReference, `${event.minutes} min`, event.initialResponsibilityCategory, event.confirmedCause, event.correctiveAction, event.workflowStatus]);
 
   return (
     <ShellPage title={machine.name} eyebrow="Machine profile">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard icon={Gauge} label="Health Score" value={machine.healthScore} note="Demo score from reliability factors" tone={machine.healthScore < 70 ? 'red' : 'teal'} />
+        <StatCard icon={Gauge} label="Health Score" value={machine.healthScore} note="Calculated from recorded reliability factors" tone={machine.healthScore < 70 ? 'red' : 'teal'} />
         <StatCard icon={Timer} label="Downtime This Month" value={`${machine.totalDowntimeMonth}h`} note={`${machine.failures} failures recorded`} tone="amber" />
         <StatCard icon={Wrench} label="MTTR" value={machine.mttr} note={`MTBF ${machine.mtbf}`} />
         <StatCard icon={History} label="Repeat Failures" value={machine.repeatFailureCount} note="Recurring failure indicators" tone="red" />

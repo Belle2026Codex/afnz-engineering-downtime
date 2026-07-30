@@ -49,13 +49,13 @@ function Sidebar({ isOpen, onClose, currentUser }) {
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-20 items-center justify-between border-b border-white/10 px-5">
+        <div className="flex h-24 items-center justify-between border-b border-white/10 px-5">
           <div>
             <div className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-safety">
               AFNZ
             </div>
             <div className="mt-1 text-lg font-semibold leading-tight">
-              Downtime Management
+              Downtime Management System
             </div>
             <div className="mt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
               Demo Environment
@@ -158,12 +158,12 @@ function TopNav({ onMenuClick }) {
         </div>
 
         <div className="flex items-center gap-2">
+          <span className="rounded-md bg-factory-safety px-2 py-1 text-[11px] font-bold tracking-wide text-factory-ink">
+            DEMO
+          </span>
           <div className="hidden text-right md:block">
             <div className="text-xs font-semibold text-factory-ink dark:text-white">{currentUser.name}</div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">{currentUser.role}</div>
-          </div>
-          <div className="hidden rounded-md border border-factory-line bg-factory-panel px-3 py-2 text-xs font-medium text-factory-steel dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 sm:block">
-            Line 3: 94.2% Availability
           </div>
           <button
             className="rounded-md border border-factory-line p-2 text-factory-steel hover:bg-factory-panel dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
