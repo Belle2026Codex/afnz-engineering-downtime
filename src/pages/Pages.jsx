@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { initialMachineMaster } from '../data/machineMaster.js';
+import { initialEquipmentMaster } from '../data/equipmentMaster.js';
+import { initialEmployeeMaster } from '../data/employeeMaster.js';
 import {
   Activity,
   AlertCircle,
@@ -31,22 +33,49 @@ import {
 
 const storageKeys = {
   downtimeRecords: 'afnz-downtime-records-fresh-demo-v1',
-  machineMaster: 'afnz-machine-master-v2'
+  machineMaster: 'afnz-machine-master-v2',
+  equipmentMaster: 'afnz-equipment-master-v1',
+  employeeMaster: 'afnz-employee-master-v1',
+  authorizedApprovers: 'afnz-engineering-closure-approvers-v1',
+  productionImpacts: 'afnz-production-impact-options-v1',
+  responsibilityCategories: 'afnz-responsibility-categories-v1',
+  shiftOptions: 'afnz-shift-options-v1'
 };
 
 const departmentOptions = ['Production', 'Packing', 'Treats', 'Meats'];
-const shiftOptions = ['Shift A | 22:00 - 06:00', 'Shift B | 06:00 - 14:00', 'Shift C | 14:00 - 22:00'];
-const responsibilityOptions = [
-  'Operations',
-  'Mechanical',
-  'Electrical',
-  'Instrumentation / Controls',
-  'Quality',
-  'Utilities',
-  'Material / Supply',
-  'Planned Changeover',
-  'Cleaning',
-  'Unknown / To Be Investigated'
+const defaultShiftOptions = [
+  '7:00 PM - 7:00 AM',
+  '7:00 AM - 7:00 PM',
+  '3:00 PM - 11:30 PM',
+  '7:00 AM - 3:30 PM',
+  '11:00 PM - 7:30 AM',
+  'Other / Custom Shift'
+];
+const responsibilityDefinitions = [
+  ['Mechanical', 'Failure involving moving parts, bearings, belts, chains, motors, gearboxes, alignment, wear, damage, or other mechanical components.'],
+  ['Electrical / Instrumentation / Controls', 'Failure involving electrical supply, wiring, sensors, switches, PLC, HMI, drives, controls, instrumentation, alarms, or automation.'],
+  ['Operations', 'Failure or delay potentially related to machine operation, setup, cleaning, changeover, operating method, or process handling.'],
+  ['Utilities', 'Failure involving compressed air, steam, water, gas, power supply, boiler, scrubber, or other plant utilities.'],
+  ['Material / Product', 'Failure or delay involving raw material condition, product blockage, product flow, formulation, packaging material, or foreign material.'],
+  ['Unknown / Requires Engineering Assessment', 'The likely responsibility cannot yet be identified and requires further investigation.']
+];
+const responsibilityOptions = responsibilityDefinitions.map(([name]) => name);
+const priorityDefinitions = [
+  ['Critical - Show Stopper', 'The equipment or production line cannot operate and requires immediate attention.'],
+  ['High - Priority', 'Major operational impact requiring urgent response, although limited operation may still be possible.'],
+  ['Medium - Still Working / For Monitoring', 'The equipment is still functioning, but intervention or monitoring is required to avoid further deterioration.'],
+  ['Low - Not a Show Stopper', 'Minor issue with limited operational impact that can be planned for later attention.']
+];
+const productionImpactDefaults = [
+  'Complete Line Stoppage',
+  'Partial Line Stoppage',
+  'Line Delay / Reduced Speed',
+  'Quality Hold',
+  'Product or Material Blockage',
+  'Packing Delay',
+  'No Immediate Production Impact',
+  'For Monitoring',
+  'Other'
 ];
 const symptomOptions = [
   'Unusual noise',
@@ -69,7 +98,6 @@ const symptomOptions = [
   'Utility failure',
   'Other'
 ];
-const severityOptions = ['Low', 'Medium', 'High', 'Critical'];
 const workflowStatuses = [
   'Draft',
   'Submitted for Supervisor Approval',
@@ -78,6 +106,9 @@ const workflowStatuses = [
   'AI Analysis',
   'RCA In Progress',
   'RCA',
+  'Closed at Operator Stage',
+  'Closed at Supervisor Stage',
+  'Closed by Engineering',
   'Closed'
 ];
 const editableOperatorStatuses = ['Draft', 'Submitted for Supervisor Approval', 'Returned for Clarification'];
@@ -112,6 +143,7 @@ function getDowntimeReference(record) {
 }
 
 function normalizeWorkflowStatus(status) {
+  if (String(status || '').startsWith('Closed')) return status;
   const statusMap = {
     'Pending Supervisor Approval': 'Submitted for Supervisor Approval',
     'Submitted for Supervisor Review': 'Submitted for Supervisor Approval',
@@ -128,6 +160,10 @@ function normalizeWorkflowStatus(status) {
   return statusMap[status] || status || 'Draft';
 }
 
+function isClosedStatus(status) {
+  return normalizeWorkflowStatus(status).startsWith('Closed');
+}
+
 function getStatusMeta(status) {
   const normalized = normalizeWorkflowStatus(status);
   const meta = {
@@ -138,6 +174,9 @@ function getStatusMeta(status) {
     'AI Analysis': { label: 'AI Analysis', tone: 'teal', waitingFor: 'Engineering' },
     'RCA In Progress': { label: 'RCA In Progress', tone: 'amber', waitingFor: 'Engineering / Reliability' },
     RCA: { label: 'RCA', tone: 'red', waitingFor: 'Engineering / Reliability' },
+    'Closed at Operator Stage': { label: 'Closed at Operator Stage', tone: 'green', waitingFor: 'Record locked' },
+    'Closed at Supervisor Stage': { label: 'Closed at Supervisor Stage', tone: 'green', waitingFor: 'Record locked' },
+    'Closed by Engineering': { label: 'Closed by Engineering', tone: 'green', waitingFor: 'Record locked' },
     Closed: { label: 'Closed', tone: 'green', waitingFor: 'Record locked' },
     'Historical Record': { label: 'Historical Record', tone: 'slate', waitingFor: 'Read-only' }
   };
@@ -247,7 +286,7 @@ function canEditDowntimeRecord(record, user = demoUsers.operator) {
     return user.role === 'Administrator';
   }
   const status = normalizeWorkflowStatus(record.workflowStatus);
-  if (status === 'Closed') return false;
+  if (status.startsWith('Closed')) return false;
   if (editableOperatorStatuses.includes(status)) {
     return user.role === 'Administrator' || user.role === 'Supervisor' || record.reporterName === user.name || record.reporter === user.name || user.role === 'Operator';
   }
@@ -262,11 +301,20 @@ const initialDowntimeForm = {
   reporterName: '',
   department: 'Production',
   machine: '',
+  parentEquipment: '',
+  manualParentEquipment: '',
+  childEquipment: '',
+  manualChildEquipment: '',
   productSku: '',
   batchNumber: '',
-  shift: 'Shift B | 06:00 - 14:00',
+  shift: defaultShiftOptions[0],
+  customShiftStart: '',
+  customShiftEnd: '',
   plannedType: 'Unplanned',
-  initialResponsibilityCategory: 'Unknown / To Be Investigated',
+  initialResponsibilityCategory: [],
+  downtimeDate: '',
+  downtimeStartTime: '',
+  downtimeEndTime: '',
   startDateTime: '',
   endDateTime: '',
   ongoing: false,
@@ -278,11 +326,19 @@ const initialDowntimeForm = {
   machineStatusBeforeFailure: '',
   immediateActionTaken: '',
   resultAfterImmediateAction: '',
-  personsInvolved: [''],
+  personsInvolved: [],
+  otherPerson: '',
   productionImpact: '',
+  otherProductionImpact: '',
   attachments: [],
+  photos: [],
   additionalComments: '',
-  severity: 'Medium',
+  priority: 'Medium - Still Working / For Monitoring',
+  closeDowntime: false,
+  closureDate: '',
+  closureTime: '',
+  closedBy: '',
+  closureReason: '',
   workflowStatus: 'Draft'
 };
 
@@ -341,6 +397,15 @@ function calculateDowntimeMinutes(startDateTime, endDateTime, ongoing) {
   return Math.round((end - start) / 60000);
 }
 
+function calculateDowntimeFromFields(date, startTime, endTime, ongoing) {
+  if (!date || !startTime) return 0;
+  const start = new Date(`${date}T${startTime}`);
+  const end = ongoing ? new Date() : new Date(`${date}T${endTime}`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  if (!ongoing && end <= start) end.setDate(end.getDate() + 1);
+  return Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000));
+}
+
 function readStoredArray(key, fallback = []) {
   if (typeof window === 'undefined') return fallback;
   try {
@@ -353,6 +418,38 @@ function readStoredArray(key, fallback = []) {
 
 function getMachineMaster() {
   return readStoredArray(storageKeys.machineMaster, initialMachineMaster);
+}
+
+function getEquipmentMaster() {
+  return readStoredArray(storageKeys.equipmentMaster, initialEquipmentMaster);
+}
+
+function getEmployeeMaster() {
+  return readStoredArray(storageKeys.employeeMaster, initialEmployeeMaster);
+}
+
+function getActiveEmployees() {
+  return getEmployeeMaster().filter((employee) => employee.status === 'Active').map((employee) => employee.name).sort((a, b) => a.localeCompare(b));
+}
+
+function getActiveConfigOptions(key, defaults) {
+  return readStoredArray(key, defaults).filter((item) => typeof item === 'string' || item.status === 'Active').map((item) => typeof item === 'string' ? item : item.name);
+}
+
+function getActiveParentEquipment(department) {
+  return getEquipmentMaster().filter((equipment) => equipment.department === department && equipment.status === 'Active').sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function getActiveChildEquipment(department, parentName) {
+  return getActiveParentEquipment(department).find((equipment) => equipment.name === parentName)?.children.filter((child) => child.status === 'Active').sort((a, b) => a.name.localeCompare(b.name)) || [];
+}
+
+function resolvedParentEquipment(form) {
+  return form.parentEquipment === 'Other / Equipment Not Listed' ? form.manualParentEquipment.trim() : form.parentEquipment;
+}
+
+function resolvedChildEquipment(form) {
+  return form.childEquipment === 'Other / Component Not Listed' ? form.manualChildEquipment.trim() : form.childEquipment;
 }
 
 function getActiveMachinesForDepartment(department) {
@@ -390,7 +487,7 @@ function ShellPage({ title, eyebrow, children }) {
           <h1 className="mt-1 text-2xl font-semibold text-factory-ink dark:text-white">{title}</h1>
         </div>
         <div className="rounded-md border border-factory-line bg-white px-3 py-2 text-sm font-medium text-factory-steel shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-          Shift B | 06:00 - 14:00
+          Demo Environment
         </div>
       </section>
       {children}
@@ -994,8 +1091,8 @@ function filterDashboardEvents(events, filter) {
     const status = event.workflowStatus || '';
     const statusMatch =
       filter.status === 'All' ||
-      (filter.status === 'Open' && normalizeWorkflowStatus(status) !== 'Closed' && status !== 'Historical Record') ||
-      (filter.status === 'Closed' && normalizeWorkflowStatus(status) === 'Closed') ||
+      (filter.status === 'Open' && !isClosedStatus(status) && status !== 'Historical Record') ||
+      (filter.status === 'Closed' && isClosedStatus(status)) ||
       (filter.status === 'Engineering Investigation' && normalizeWorkflowStatus(status) === 'Engineering Investigation') ||
       (filter.status === 'RCA' && (event.rcaRequired === 'Yes' || event.rcaRecommended));
 
@@ -1015,7 +1112,7 @@ function isPlannedDowntime(event) {
 
 function generateAiAnalysis(form, downtimeMinutes) {
   const similarIncidents = getCombinedWorkQueueEvents()
-    .filter((event) => event.machine === form.machine || event.department === form.department || event.initialResponsibilityCategory === form.initialResponsibilityCategory)
+    .filter((event) => event.machine === form.machine || event.department === form.department)
     .slice(0, 3);
 
   const confidencePercent = Math.min(92, 35 + similarIncidents.length * 10 + form.symptoms.length * 5 + (form.alarmCode ? 8 : 0));
@@ -1024,7 +1121,7 @@ function generateAiAnalysis(form, downtimeMinutes) {
     similarIncidentCount: similarIncidents.length,
     mostSimilarHistoricalCase: similarIncidents[0]?.downtimeReference || similarIncidents[0]?.id || 'No similar case found',
     mostSimilarMachine: similarIncidents[0]?.machine || form.machine,
-    incidentSummary: `${form.machine} in ${form.department} reported ${downtimeMinutes} minutes of ${form.plannedType.toLowerCase()} downtime for ${form.productSku || 'the current product'}.`,
+    incidentSummary: `${form.machine || form.parentEquipment} in ${form.department} reported ${downtimeMinutes} minutes of ${form.plannedType.toLowerCase()} downtime for ${form.productSku || 'the current product'}.`,
     reportedFacts: [
       `Reporter: ${form.reporterName || 'Not provided'}`,
       `Product: ${form.productSku || 'Not provided'}`,
@@ -1033,7 +1130,7 @@ function generateAiAnalysis(form, downtimeMinutes) {
     ],
     possibleCauses: [
       {
-        cause: form.initialResponsibilityCategory,
+        cause: Array.isArray(form.initialResponsibilityCategory) ? form.initialResponsibilityCategory.join(', ') : form.initialResponsibilityCategory,
         relevance: 'This was the initial responsibility category selected by the reporter.',
         support: 'Matching symptoms, inspection evidence, repeat events, or alarm history would support this cause.',
         ruleOut: 'Normal inspection findings, no repeat fault, and stable machine signals would reduce likelihood.'
@@ -1059,12 +1156,12 @@ function generateAiAnalysis(form, downtimeMinutes) {
     ],
     similarHistoricalIncidents: similarIncidents.map((event) => `${event.id}: ${event.machine} - confirmed cause: ${event.confirmedCause}; corrective action: ${event.correctiveAction}`),
     risks: {
-      safety: form.severity === 'Critical' ? 'High - isolate equipment before inspection.' : 'Review guarding, stored energy, and restart conditions.',
+      safety: String(form.priority || form.severity).startsWith('Critical') ? 'High - isolate equipment before inspection.' : 'Review guarding, stored energy, and restart conditions.',
       foodSafety: form.productionImpact ? 'Assess hold requirements and contamination risk.' : 'No specific food safety impact reported yet.',
       productQuality: form.productSku ? 'Confirm affected product disposition and quality checks.' : 'Product details are incomplete.',
       equipmentDamage: form.symptoms.includes('Vibration') || form.symptoms.includes('Overheating') ? 'Elevated equipment damage risk.' : 'Damage risk requires Engineering confirmation.'
     },
-    rcaRecommendation: form.severity === 'High' || form.severity === 'Critical' || downtimeMinutes > 30 ? 'RCA recommended' : 'RCA may not be required unless repeat failure is confirmed',
+    rcaRecommendation: ['High', 'Critical'].some((level) => String(form.priority || form.severity).startsWith(level)) || downtimeMinutes > 30 ? 'RCA recommended' : 'RCA may not be required unless repeat failure is confirmed',
     fmeaRecommendation: similarIncidents.length >= 2 ? 'Repeated similar failures detected. Review the existing FMEA or create a new FMEA line item for this failure mode.' : 'Monitor for repeat failure before creating a new FMEA item.',
     confidenceLevel: form.symptoms.length && form.whatHappened && form.immediateActionTaken ? 'Medium' : 'Low',
     missingInformation: [
@@ -1078,22 +1175,29 @@ function generateAiAnalysis(form, downtimeMinutes) {
 
 function validateDirectDowntime(form, downtimeMinutes) {
   const errors = {};
-  const hasPerson = form.personsInvolved.some((person) => person.trim());
+  const hasPerson = form.personsInvolved.length > 0 || form.otherPerson.trim();
 
   if (!form.reporterName.trim()) errors.reporterName = 'Reporter Name is required.';
+  else if (!getActiveEmployees().includes(form.reporterName.trim())) errors.reporterName = 'Select an active employee from the AFNZ employee list.';
   if (!form.department) errors.department = 'Department is required.';
-  if (!form.machine) errors.machine = 'Machine is required.';
+  if (!form.parentEquipment) errors.parentEquipment = 'Parent Equipment is required.';
+  if (form.parentEquipment === 'Other / Equipment Not Listed' && !form.manualParentEquipment.trim()) errors.manualParentEquipment = 'Enter the Parent Equipment name.';
+  if (form.childEquipment === 'Other / Component Not Listed' && !form.manualChildEquipment.trim()) errors.manualChildEquipment = 'Enter the Child Equipment or component name.';
   if (!form.productSku.trim()) errors.productSku = 'Product / SKU is required.';
   if (!form.plannedType) errors.plannedType = 'Planned or Unplanned is required.';
-  if (!form.initialResponsibilityCategory) errors.initialResponsibilityCategory = 'Initial Responsibility Category is required.';
-  if (!form.startDateTime) errors.startDateTime = 'Downtime Start Date and Time is required.';
-  if (!form.ongoing && !form.endDateTime) errors.endDateTime = 'End Date and Time is required unless Ongoing Downtime is selected.';
-  if (!form.ongoing && form.startDateTime && form.endDateTime && downtimeMinutes <= 0) errors.duration = 'Duration must be greater than zero.';
-  if (!form.whatHappened.trim()) errors.whatHappened = 'What Happened is required.';
-  if (!form.whatWasObserved.trim()) errors.whatWasObserved = 'What Was Observed is required.';
+  if (form.shift === 'Other / Custom Shift' && (!form.customShiftStart || !form.customShiftEnd)) errors.shift = 'Enter the custom shift start and end times.';
+  if (!form.initialResponsibilityCategory.length) errors.initialResponsibilityCategory = 'Select at least one initial responsibility category.';
+  if (!form.downtimeDate) errors.downtimeDate = 'Downtime Date is required.';
+  if (!form.downtimeStartTime) errors.downtimeStartTime = 'Downtime Start Time is required.';
+  if (!form.ongoing && !form.downtimeEndTime) errors.downtimeEndTime = 'Downtime End Time is required unless Ongoing Downtime is selected.';
+  if (!form.ongoing && form.downtimeDate && form.downtimeStartTime && form.downtimeEndTime && downtimeMinutes <= 0) errors.duration = 'Duration must be greater than zero.';
+  if (form.whatHappened.trim().length < 150) errors.whatHappened = 'Please provide more detail about what happened, the observed condition, production impact, and actions taken.';
+  if (!form.machineStatusBeforeFailure.trim()) errors.machineStatusBeforeFailure = 'Machine Condition Before Failure is required.';
   if (!form.immediateActionTaken.trim()) errors.immediateActionTaken = 'Immediate Action Taken is required.';
+  if (!form.resultAfterImmediateAction.trim()) errors.resultAfterImmediateAction = 'Result After Immediate Action is required.';
   if (!hasPerson) errors.personsInvolved = 'At least one person involved is required.';
   if (!form.productionImpact.trim()) errors.productionImpact = 'Production Impact is required.';
+  if (form.productionImpact === 'Other' && !form.otherProductionImpact.trim()) errors.otherProductionImpact = 'Describe the production impact.';
   if (form.symptoms.includes('Other') && !form.otherSymptoms.trim()) errors.otherSymptoms = 'Describe the other symptom or observation.';
 
   return errors;
@@ -1124,7 +1228,7 @@ function getEngineeringPerformanceRows(events) {
       `${Math.max(2, jobs.length + 1)}d`,
       jobs.filter((event) => event.repeatFailure).length,
       `${Math.max(55, 92 - jobs.filter((event) => event.repeatFailure).length * 9)}%`,
-      jobs.filter((event) => normalizeWorkflowStatus(event.workflowStatus) !== 'Closed').length
+      jobs.filter((event) => !isClosedStatus(event.workflowStatus)).length
     ];
   });
 }
@@ -1259,7 +1363,7 @@ export function Dashboard() {
   const machineAvailability = dashboardEvents.length ? getAvailability(totalDowntimeMinutes, plannedOperatingMinutes) : 0;
   const downtimePercent = plannedOperatingMinutes ? (totalDowntimeMinutes / plannedOperatingMinutes) * 100 : 0;
   const actualProductionHours = dashboardEvents.length ? Math.max((plannedOperatingMinutes - totalDowntimeMinutes) / 60, 0) : 0;
-  const openDowntimes = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) !== 'Closed' && event.workflowStatus !== 'Historical Record').length;
+  const openDowntimes = filteredAllEvents.filter((event) => !isClosedStatus(event.workflowStatus) && event.workflowStatus !== 'Historical Record').length;
   const pendingSupervisor = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Submitted for Supervisor Approval').length;
   const engineeringQueue = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Engineering Investigation').length;
   const openRca = filteredAllEvents.filter((event) => event.rcaRequired === 'Yes' || event.rcaRecommended).length;
@@ -1291,7 +1395,7 @@ export function Dashboard() {
     ['Open RCA', openRca],
     ['RCA Recommended', filteredAllEvents.filter((event) => event.rcaRecommended).length],
     ['RCA Required', filteredAllEvents.filter((event) => event.rcaRequired === 'Yes').length],
-    ['Closed', filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Closed').length]
+    ['Closed', filteredAllEvents.filter((event) => isClosedStatus(event.workflowStatus)).length]
   ];
   const correctiveStatusRows = [
     ['Open Actions', correctiveActionsDue],
@@ -1300,7 +1404,7 @@ export function Dashboard() {
     ['RCA In Progress', filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'RCA In Progress').length]
   ];
   const pmCompletion = dashboardEvents.length ? Math.max(0, 100 - machineProfiles.reduce((total, machine) => total + machine.overdueCorrectiveActions, 0) * 8) : 0;
-  const rcaClosure = filteredAllEvents.length ? Math.round((filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Closed').length / filteredAllEvents.length) * 100) : 0;
+  const rcaClosure = filteredAllEvents.length ? Math.round((filteredAllEvents.filter((event) => isClosedStatus(event.workflowStatus)).length / filteredAllEvents.length) * 100) : 0;
   const aiInsights = dashboardEvents.length ? [
     `${machineRows[0]?.[0] || 'No machine'} is the highest downtime contributor.`,
     `${responsibilityRows[0]?.[0] || 'Operations'} is the leading responsibility category by downtime minutes.`,
@@ -1547,22 +1651,38 @@ export function RecordDowntime() {
   const [validationErrors, setValidationErrors] = useState({});
 
   const downtimeMinutes = useMemo(
-    () => calculateDowntimeMinutes(form.startDateTime, form.endDateTime, form.ongoing),
-    [form.startDateTime, form.endDateTime, form.ongoing]
+    () => calculateDowntimeFromFields(form.downtimeDate, form.downtimeStartTime, form.downtimeEndTime, form.ongoing),
+    [form.downtimeDate, form.downtimeStartTime, form.downtimeEndTime, form.ongoing]
   );
 
   function updateField(field, value) {
     setForm((current) => {
       const next = { ...current, [field]: value };
       if (field === 'department') {
-        next.machine = getActiveMachinesForDepartment(value)[0] || '';
+        next.parentEquipment = '';
+        next.childEquipment = '';
+        next.machine = '';
+      }
+      if (field === 'parentEquipment') {
+        next.childEquipment = '';
+        next.machine = value;
       }
       if (field === 'ongoing' && value) {
-        next.endDateTime = '';
+        next.downtimeEndTime = '';
       }
       return next;
     });
     setValidationErrors((current) => ({ ...current, [field]: '' }));
+  }
+
+  function toggleResponsibility(category) {
+    setForm((current) => ({
+      ...current,
+      initialResponsibilityCategory: current.initialResponsibilityCategory.includes(category)
+        ? current.initialResponsibilityCategory.filter((item) => item !== category)
+        : [...current.initialResponsibilityCategory, category]
+    }));
+    setValidationErrors((current) => ({ ...current, initialResponsibilityCategory: '' }));
   }
 
   function toggleSymptom(symptom) {
@@ -1601,12 +1721,29 @@ export function RecordDowntime() {
   }
 
   function buildRecord(status) {
-    const downtimeReference = getNextReference('AFNZ-DT', form.startDateTime);
-    const year = getReferenceYear(form.startDateTime);
+    const startDateTime = form.downtimeDate && form.downtimeStartTime ? `${form.downtimeDate}T${form.downtimeStartTime}` : '';
+    let endDateTime = '';
+    if (!form.ongoing && form.downtimeDate && form.downtimeEndTime) {
+      const end = new Date(`${form.downtimeDate}T${form.downtimeEndTime}`);
+      if (form.downtimeStartTime && form.downtimeEndTime <= form.downtimeStartTime) end.setDate(end.getDate() + 1);
+      endDateTime = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}T${form.downtimeEndTime}`;
+    }
+    const parentEquipment = resolvedParentEquipment(form);
+    const childEquipment = resolvedChildEquipment(form);
+    const downtimeReference = getNextReference('AFNZ-DT', startDateTime);
+    const year = getReferenceYear(startDateTime);
     const sequence = downtimeReference.slice(-4);
     return {
       ...form,
-      personsInvolved: form.personsInvolved.map((person) => person.trim()).filter(Boolean),
+      parentEquipment,
+      childEquipment,
+      machine: parentEquipment,
+      initialResponsibilityCategories: form.initialResponsibilityCategory,
+      initialResponsibilityCategory: form.initialResponsibilityCategory.join(', '),
+      productionImpact: form.productionImpact === 'Other' ? form.otherProductionImpact.trim() : form.productionImpact,
+      personsInvolved: [...form.personsInvolved.filter((person) => person !== 'Other Person Not Listed'), form.otherPerson.trim()].filter(Boolean),
+      startDateTime,
+      endDateTime,
       id: `dt-${Date.now()}`,
       downtimeReference,
       investigationReference: `AFNZ-INV-${year}-${sequence}`,
@@ -1684,119 +1821,146 @@ export function RecordDowntime() {
     setLatestSubmitted((current) => ({ ...current, aiStatus: 'Generated', aiGenerated: true, aiAnalysis: analysis }));
   }
 
-  const currentMachines = getActiveMachinesForDepartment(form.department);
+  function handleCloseDowntime() {
+    const errors = validateDirectDowntime(form, downtimeMinutes);
+    if (!form.closureDate) errors.closureDate = 'Closure Date is required.';
+    if (!form.closureTime) errors.closureTime = 'Closure Time is required.';
+    if (!form.closedBy) errors.closedBy = 'Closed By is required.';
+    if (!form.closureReason.trim()) errors.closureReason = 'Closure Reason is required.';
+    setValidationErrors(errors);
+    if (Object.keys(errors).length) return;
+    const closed = buildRecord('Closed at Operator Stage');
+    closed.closedAt = `${form.closureDate}T${form.closureTime}`;
+    closed.closureStage = 'Draft';
+    closed.changeHistory.push(createAuditEntry('Downtime closed', {
+      editedBy: form.closedBy,
+      userRole: 'Operator',
+      field: 'Workflow Status',
+      previousValue: 'Draft',
+      newValue: 'Closed at Operator Stage',
+      reason: form.closureReason,
+      notes: `Closed at Draft stage by ${form.closedBy}.`
+    }));
+    appendStoredRecord(storageKeys.downtimeRecords, closed);
+    setLatestSubmitted(closed);
+    setForm((current) => ({ ...current, workflowStatus: closed.workflowStatus }));
+  }
+
+  const currentParents = getActiveParentEquipment(form.department);
+  const currentChildren = getActiveChildEquipment(form.department, form.parentEquipment);
+  const activeEmployees = getActiveEmployees();
+  const activeShifts = getActiveConfigOptions(storageKeys.shiftOptions, defaultShiftOptions);
+  const productionImpacts = getActiveConfigOptions(storageKeys.productionImpacts, productionImpactDefaults);
+  const activeResponsibilities = getActiveConfigOptions(storageKeys.responsibilityCategories, responsibilityOptions);
 
   return (
     <ShellPage title="Record Downtime" eyebrow="Operator reporting and preliminary analysis">
       <form onSubmit={handleSubmit} className="grid gap-5 xl:grid-cols-[1fr_340px]">
         <div className="space-y-5">
-          <Panel title="Operator Downtime Report" icon={ClipboardList}>
+          <Panel title="Section 1 - Reporter and Schedule" icon={ClipboardList}>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <FormField label="Reporter name" required error={validationErrors.reporterName}>
-                <input className={inputClass} value={form.reporterName} onChange={(event) => updateField('reporterName', event.target.value)} placeholder="Reporter name" required />
+              <FormField label="Reporter Name" required error={validationErrors.reporterName}>
+                <input list="afnz-employees" className={inputClass} value={form.reporterName} onChange={(event) => updateField('reporterName', event.target.value)} placeholder="Search first or last name" required />
               </FormField>
-              <FormField label="Affected Department" required error={validationErrors.department}>
-                <select className={inputClass} value={form.department} onChange={(event) => updateField('department', event.target.value)} required>
-                  {departmentOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
+              <FormField label="Department" required error={validationErrors.department}>
+                <select className={inputClass} value={form.department} onChange={(event) => updateField('department', event.target.value)}>{departmentOptions.map((option) => <option key={option}>{option}</option>)}</select>
               </FormField>
-              <FormField label="Machine" required help="Machine list filters by affected department." error={validationErrors.machine}>
-                <select className={inputClass} value={form.machine} onChange={(event) => updateField('machine', event.target.value)} required>
-                  <option value="">{currentMachines.length ? 'Select machine' : 'No active machines in this department'}</option>
-                  {currentMachines.map((option) => <option key={option}>{option}</option>)}
-                </select>
+              <FormField label="Shift" required error={validationErrors.shift}>
+                <select className={inputClass} value={form.shift} onChange={(event) => updateField('shift', event.target.value)}>{activeShifts.map((option) => <option key={option}>{option}</option>)}</select>
               </FormField>
-              <FormField label="Shift">
-                <select className={inputClass} value={form.shift} onChange={(event) => updateField('shift', event.target.value)}>
-                  {shiftOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
+              {form.shift === 'Other / Custom Shift' ? <>
+                <FormField label="Custom Shift Start" required><input type="time" className={inputClass} value={form.customShiftStart} onChange={(event) => updateField('customShiftStart', event.target.value)} /></FormField>
+                <FormField label="Custom Shift End" required><input type="time" className={inputClass} value={form.customShiftEnd} onChange={(event) => updateField('customShiftEnd', event.target.value)} /></FormField>
+              </> : null}
+              <FormField label="Downtime Date" required error={validationErrors.downtimeDate}><input type="date" className={inputClass} value={form.downtimeDate} onChange={(event) => updateField('downtimeDate', event.target.value)} /></FormField>
+              <FormField label="Downtime Start Time" required error={validationErrors.downtimeStartTime}><input type="time" className={inputClass} value={form.downtimeStartTime} onChange={(event) => updateField('downtimeStartTime', event.target.value)} /></FormField>
+              <FormField label="Downtime End Time" required={!form.ongoing} error={validationErrors.downtimeEndTime}><input type="time" className={`${inputClass} disabled:bg-slate-100`} value={form.downtimeEndTime} onChange={(event) => updateField('downtimeEndTime', event.target.value)} disabled={form.ongoing} /></FormField>
+              <FormField label="Downtime Minutes" required error={validationErrors.duration}><input className={`${inputClass} bg-factory-panel font-semibold dark:bg-slate-800`} value={downtimeMinutes} readOnly /></FormField>
+              <label className="flex items-center gap-3 rounded-md border border-factory-line bg-factory-panel px-3 py-3 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800"><input type="checkbox" checked={form.ongoing} onChange={(event) => updateField('ongoing', event.target.checked)} /> Ongoing downtime</label>
+              <FormField label="Product / SKU" required error={validationErrors.productSku}><input className={inputClass} value={form.productSku} onChange={(event) => updateField('productSku', event.target.value)} /></FormField>
+              <FormField label="Batch Number"><input className={inputClass} value={form.batchNumber} onChange={(event) => updateField('batchNumber', event.target.value)} /></FormField>
+              <FormField label="Planned or Unplanned" required error={validationErrors.plannedType}><select className={inputClass} value={form.plannedType} onChange={(event) => updateField('plannedType', event.target.value)}><option>Unplanned</option><option>Planned</option></select></FormField>
+            </div>
+            <datalist id="afnz-employees">{activeEmployees.map((name) => <option key={name} value={name} />)}</datalist>
+          </Panel>
+
+          <Panel title="Section 2 - Equipment" icon={Factory}>
+            <div className="grid gap-4 md:grid-cols-2">
+              <FormField label="Parent Equipment" required help="Filtered by Department." error={validationErrors.parentEquipment}>
+                <select className={inputClass} value={form.parentEquipment} onChange={(event) => updateField('parentEquipment', event.target.value)}><option value="">Select Parent Equipment</option>{currentParents.map((item) => <option key={item.id}>{item.name}</option>)}<option>Other / Equipment Not Listed</option></select>
               </FormField>
-              <FormField label="Planned or Unplanned" required error={validationErrors.plannedType}>
-                <select className={inputClass} value={form.plannedType} onChange={(event) => updateField('plannedType', event.target.value)} required>
-                  <option>Unplanned</option>
-                  <option>Planned</option>
-                </select>
+              <FormField label="Child Equipment" help="Optional when the affected component is not known." error={validationErrors.childEquipment}>
+                <select className={inputClass} value={form.childEquipment} onChange={(event) => updateField('childEquipment', event.target.value)} disabled={!form.parentEquipment}><option value="">Select Child Equipment (optional)</option>{currentChildren.map((item) => <option key={item.id}>{item.name}</option>)}<option>Other / Component Not Listed</option></select>
               </FormField>
-              <FormField label="Product / SKU" required error={validationErrors.productSku}>
-                <input className={inputClass} value={form.productSku} onChange={(event) => updateField('productSku', event.target.value)} placeholder="AFNZ SKU" />
-              </FormField>
-              <FormField label="Batch number">
-                <input className={inputClass} value={form.batchNumber} onChange={(event) => updateField('batchNumber', event.target.value)} placeholder="Batch number" />
-              </FormField>
-              <FormField label="Initial Responsibility Category" required help="Choose Unknown / To Be Investigated if unsure." error={validationErrors.initialResponsibilityCategory}>
-                <select className={inputClass} value={form.initialResponsibilityCategory} onChange={(event) => updateField('initialResponsibilityCategory', event.target.value)} required>
-                  {responsibilityOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              </FormField>
-              <FormField label="Severity">
-                <select className={inputClass} value={form.severity} onChange={(event) => updateField('severity', event.target.value)}>
-                  {severityOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              </FormField>
-              <FormField label="Downtime start date and time" required error={validationErrors.startDateTime}>
-                <input type="datetime-local" className={inputClass} value={form.startDateTime} onChange={(event) => updateField('startDateTime', event.target.value)} required />
-              </FormField>
-              <FormField label="Downtime end date and time" required={!form.ongoing} error={validationErrors.endDateTime}>
-                <input type="datetime-local" className={`${inputClass} disabled:cursor-not-allowed disabled:bg-slate-100 dark:disabled:bg-slate-800`} value={form.endDateTime} onChange={(event) => updateField('endDateTime', event.target.value)} disabled={form.ongoing} required={!form.ongoing} />
-              </FormField>
-              <FormField label="Automatically calculated downtime minutes" required error={validationErrors.duration}>
-                <input className={`${inputClass} bg-factory-panel font-semibold dark:bg-slate-800`} value={downtimeMinutes} readOnly />
-              </FormField>
-              <label className="flex items-center gap-3 rounded-md border border-factory-line bg-factory-panel px-3 py-3 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800">
-                <input type="checkbox" checked={form.ongoing} onChange={(event) => updateField('ongoing', event.target.checked)} />
-                <span>Ongoing downtime</span>
-              </label>
+              {form.parentEquipment === 'Other / Equipment Not Listed' ? <FormField label="Manual Parent Equipment" required error={validationErrors.manualParentEquipment}><input className={inputClass} value={form.manualParentEquipment} onChange={(event) => updateField('manualParentEquipment', event.target.value)} /></FormField> : null}
+              {form.childEquipment === 'Other / Component Not Listed' ? <FormField label="Manual Child Equipment" required error={validationErrors.manualChildEquipment}><input className={inputClass} value={form.manualChildEquipment} onChange={(event) => updateField('manualChildEquipment', event.target.value)} /></FormField> : null}
             </div>
           </Panel>
 
-          <Panel title="Guided Operator Details" icon={FileText}>
+          <Panel title="Section 3 - Initial Assessment" icon={AlertCircle}>
+            <p className="mb-3 text-sm font-semibold text-factory-teal dark:text-cyan-300">This is an initial assessment only and may be changed following Engineering investigation.</p>
+            <FormField label="Initial Responsibility Category" required error={validationErrors.initialResponsibilityCategory}>
+              <div className="grid gap-2 lg:grid-cols-2">{activeResponsibilities.map((name) => { const description = responsibilityDefinitions.find(([item]) => item === name)?.[1] || 'Administrator-configured initial assessment category.'; return <label key={name} className="rounded-md border border-factory-line p-3 dark:border-slate-700"><span className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={form.initialResponsibilityCategory.includes(name)} onChange={() => toggleResponsibility(name)} /> {name}</span><span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">{description}</span></label>; })}</div>
+            </FormField>
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <FormField label="Downtime Priority" required>{priorityDefinitions.map(([name, description]) => <label key={name} className="mb-2 block rounded-md border border-factory-line p-3 dark:border-slate-700"><span className="flex items-center gap-2 font-semibold"><input type="radio" name="priority" checked={form.priority === name} onChange={() => updateField('priority', name)} /> {name}</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{description}</span></label>)}</FormField>
+              <div><FormField label="Production Impact" required error={validationErrors.productionImpact}><select className={inputClass} value={form.productionImpact} onChange={(event) => updateField('productionImpact', event.target.value)}><option value="">Select impact</option>{productionImpacts.map((option) => <option key={option}>{option}</option>)}</select></FormField>{form.productionImpact === 'Other' ? <FormField label="Other Production Impact" required error={validationErrors.otherProductionImpact}><textarea className={`${inputClass} min-h-20`} value={form.otherProductionImpact} onChange={(event) => updateField('otherProductionImpact', event.target.value)} /></FormField> : null}</div>
+            </div>
+          </Panel>
+
+          <Panel title="Section 4 - Incident Details" icon={FileText}>
             <div className="grid gap-4 lg:grid-cols-2">
-              <FormField label="What happened" required help="Describe the downtime event in operator language." error={validationErrors.whatHappened}>
-                <textarea className={`${inputClass} min-h-28 resize-y`} value={form.whatHappened} onChange={(event) => updateField('whatHappened', event.target.value)} placeholder="Example: Machine stopped during production after product began backing up." required />
+              <FormField label="Machine Condition Before Failure" required help="Describe noise, vibration, temperature, alarms, product flow, speed changes, leaks, smell, and previous intermittent issues." error={validationErrors.machineStatusBeforeFailure}>
+                <textarea className={`${inputClass} min-h-32 resize-y`} value={form.machineStatusBeforeFailure} onChange={(event) => updateField('machineStatusBeforeFailure', event.target.value)} placeholder="Describe the machine condition immediately before the failure." required />
               </FormField>
-              <FormField label="What was observed" required help="Record visible, audible, or process observations." error={validationErrors.whatWasObserved}>
-                <textarea className={`${inputClass} min-h-28 resize-y`} value={form.whatWasObserved} onChange={(event) => updateField('whatWasObserved', event.target.value)} placeholder="Example: Unusual noise, product build-up, alarm flashing, belt not moving." required />
+              <FormField label="What Happened? - Detailed Incident Description" required help="Describe the event in sufficient detail so the Supervisor and Engineering team can understand what occurred without needing to ask for basic information." error={validationErrors.whatHappened}>
+                <div className="mb-2 rounded-md bg-factory-panel p-3 text-xs leading-5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">Include: what the machine was doing, first warning sign, observations, affected equipment/component, product/process, production impact, immediate action, restart result, and people involved. Minimum 150 characters.</div>
+                <textarea className={`${inputClass} min-h-44 resize-y`} value={form.whatHappened} onChange={(event) => updateField('whatHappened', event.target.value)} placeholder="Provide a complete factual account in the operator's own words." required />
+                <div className="mt-1 text-right text-xs text-slate-500">{form.whatHappened.length}/150 minimum</div>
               </FormField>
               <FormField label="Alarm or fault code">
                 <input className={inputClass} value={form.alarmCode} onChange={(event) => updateField('alarmCode', event.target.value)} placeholder="Optional" />
               </FormField>
-              <FormField label="Machine condition before failure">
-                <input className={inputClass} value={form.machineStatusBeforeFailure} onChange={(event) => updateField('machineStatusBeforeFailure', event.target.value)} placeholder="Running, starting up, changeover, cleaning, idle" />
+              <FormField label="Immediate Action Taken" required error={validationErrors.immediateActionTaken}>
+                <textarea className={`${inputClass} min-h-32 resize-y`} value={form.immediateActionTaken} onChange={(event) => updateField('immediateActionTaken', event.target.value)} placeholder="What action was taken immediately after the issue was identified?" required />
               </FormField>
-              <FormField label="Immediate action taken" required error={validationErrors.immediateActionTaken}>
-                <textarea className={`${inputClass} min-h-28 resize-y`} value={form.immediateActionTaken} onChange={(event) => updateField('immediateActionTaken', event.target.value)} placeholder="What did the operator or team do immediately?" required />
-              </FormField>
-              <FormField label="Result after immediate action">
-                <textarea className={`${inputClass} min-h-28 resize-y`} value={form.resultAfterImmediateAction} onChange={(event) => updateField('resultAfterImmediateAction', event.target.value)} placeholder="Did the machine restart, remain stopped, or need escalation?" />
+              <FormField label="Result After Immediate Action" required error={validationErrors.resultAfterImmediateAction}>
+                <textarea className={`${inputClass} min-h-32 resize-y`} value={form.resultAfterImmediateAction} onChange={(event) => updateField('resultAfterImmediateAction', event.target.value)} placeholder="What was the result after the immediate action?" required />
               </FormField>
               <FormField label="Persons involved" required error={validationErrors.personsInvolved}>
-                <div className="space-y-2">
-                  {form.personsInvolved.map((person, index) => (
-                    <div key={index} className="flex gap-2">
-                      <input className={inputClass} value={person} onChange={(event) => updatePerson(index, event.target.value)} placeholder="Person name" required={index === 0} />
-                      {form.personsInvolved.length > 1 ? (
-                        <button type="button" onClick={() => removePerson(index)} className="rounded-md border border-factory-line px-3 text-slate-500 dark:border-slate-700" aria-label="Remove person">
-                          -
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                  <button type="button" onClick={addPerson} className="rounded-md border border-factory-line px-3 py-2 text-sm font-semibold text-factory-teal dark:border-slate-700 dark:text-cyan-300">
-                    Add Person
-                  </button>
-                </div>
+                <select multiple className={`${inputClass} min-h-40`} value={form.personsInvolved} onChange={(event) => updateField('personsInvolved', [...event.target.selectedOptions].map((option) => option.value))}>{activeEmployees.map((name) => <option key={name}>{name}</option>)}<option>Other Person Not Listed</option></select>
+                <p className="mt-1 text-xs text-slate-500">Hold Ctrl/Cmd to select multiple people.</p>
+                {form.personsInvolved.includes('Other Person Not Listed') ? <input className={`${inputClass} mt-2`} value={form.otherPerson} onChange={(event) => updateField('otherPerson', event.target.value)} placeholder="Enter other person's name" /> : null}
               </FormField>
-              <FormField label="Production impact" required error={validationErrors.productionImpact}>
-                <input className={inputClass} value={form.productionImpact} onChange={(event) => updateField('productionImpact', event.target.value)} placeholder="Lost units, hold product, affected batch, line delay" required />
-              </FormField>
+            </div>
+          </Panel>
+
+          <Panel title="Section 5 - Evidence" icon={FileText}>
+            <div className="grid gap-4 lg:grid-cols-2">
               <FormField label="Photo or video attachments" span="lg:col-span-2">
                 <input type="file" multiple accept="image/*,video/*" className={inputClass} onChange={(event) => updateField('attachments', Array.from(event.target.files).map((file) => file.name))} />
                 {form.attachments.length ? <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{form.attachments.join(', ')}</p> : null}
               </FormField>
-              <FormField label="Additional comments" span="lg:col-span-2">
+              <FormField label="Additional Notes" span="lg:col-span-2">
                 <textarea className={`${inputClass} min-h-24 resize-y`} value={form.additionalComments} onChange={(event) => updateField('additionalComments', event.target.value)} placeholder="Any other context that may help Engineering or QA." />
               </FormField>
             </div>
+          </Panel>
+
+          <Panel title="Section 6 - Status and Closure" icon={ShieldCheck}>
+            <label className="flex items-center gap-3 rounded-md border border-factory-line bg-factory-panel p-3 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800">
+              <input type="checkbox" checked={form.closeDowntime} onChange={(event) => updateField('closeDowntime', event.target.checked)} />
+              Close Downtime
+            </label>
+            {form.closeDowntime ? (
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <FormField label="Closure Date" required error={validationErrors.closureDate}><input type="date" className={inputClass} value={form.closureDate} onChange={(event) => updateField('closureDate', event.target.value)} /></FormField>
+                <FormField label="Closure Time" required error={validationErrors.closureTime}><input type="time" className={inputClass} value={form.closureTime} onChange={(event) => updateField('closureTime', event.target.value)} /></FormField>
+                <FormField label="Closed By" required error={validationErrors.closedBy}><select className={inputClass} value={form.closedBy} onChange={(event) => updateField('closedBy', event.target.value)}><option value="">Select employee</option>{activeEmployees.map((name) => <option key={name}>{name}</option>)}</select></FormField>
+                <FormField label="Closure Reason" required error={validationErrors.closureReason}><textarea className={`${inputClass} min-h-24`} value={form.closureReason} onChange={(event) => updateField('closureReason', event.target.value)} /></FormField>
+                <button type="button" onClick={handleCloseDowntime} className="rounded-md bg-factory-green px-4 py-3 text-sm font-semibold text-white md:col-span-2">Close at Operator Stage</button>
+              </div>
+            ) : <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Closure details are shown only when Close Downtime is selected.</p>}
           </Panel>
 
           <Panel title="Machine Symptoms" icon={AlertCircle}>
@@ -1858,9 +2022,10 @@ export function RecordDowntime() {
             </div>
             <div className="mt-4 space-y-3 text-sm">
               <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Status</span><strong className="text-right">{form.workflowStatus}</strong></div>
-              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Machine</span><strong className="text-right">{form.machine}</strong></div>
-              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Category</span><strong className="text-right">{form.initialResponsibilityCategory}</strong></div>
-              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Severity</span><SeverityBadge severity={form.severity} /></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Parent Equipment</span><strong className="text-right">{resolvedParentEquipment(form) || 'Not selected'}</strong></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Child Equipment</span><strong className="text-right">{resolvedChildEquipment(form) || 'Not specified'}</strong></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Category</span><strong className="text-right">{form.initialResponsibilityCategory.join(', ') || 'Not selected'}</strong></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500 dark:text-slate-400">Priority</span><strong className="text-right">{form.priority}</strong></div>
             </div>
           </Panel>
 
@@ -1891,7 +2056,7 @@ export function RecordDowntime() {
           AI-generated analysis is preliminary and must not be treated as a confirmed root cause. Final findings must be reviewed and approved by Engineering or the responsible department.
         </div>
         {!aiAnalysis ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400">Submit the downtime event, then generate AI analysis from the reported facts and local historical demo data.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Submit the downtime event, then generate AI analysis from the reported facts in this demo environment.</p>
         ) : (
           <div className="grid gap-4 xl:grid-cols-2">
             <div className="rounded-md bg-factory-panel p-4 dark:bg-slate-800">
@@ -1955,7 +2120,7 @@ export function RecordDowntime() {
                   <th className="py-3 pr-3">Department</th>
                   <th className="py-3 pr-3">Initial Category</th>
                   <th className="py-3 pr-3">Minutes</th>
-                  <th className="py-3 pr-3">Severity</th>
+                  <th className="py-3 pr-3">Priority</th>
                   <th className="py-3 pr-3">Reporter</th>
                   <th className="py-3 pr-3">Workflow</th>
                 </tr>
@@ -1968,7 +2133,7 @@ export function RecordDowntime() {
                     <td className="py-3 pr-3">{record.department}</td>
                     <td className="py-3 pr-3">{record.initialResponsibilityCategory}</td>
                     <td className="py-3 pr-3">{record.downtimeMinutes}</td>
-                    <td className="py-3 pr-3"><SeverityBadge severity={record.severity} /></td>
+                    <td className="py-3 pr-3">{record.priority || record.severity || 'Not assigned'}</td>
                     <td className="py-3 pr-3">{record.reporterName}</td>
                     <td className="py-3 pr-3">{record.workflowStatus}</td>
                   </tr>
@@ -2030,8 +2195,8 @@ export function DowntimeHistory() {
     ].join(' ').toLowerCase();
     const statusGroupMatch =
       !statusGroup ||
-      (statusGroup === 'Open' && normalizeWorkflowStatus(event.workflowStatus) !== 'Closed' && event.workflowStatus !== 'Historical Record') ||
-      (statusGroup === 'Closed' && normalizeWorkflowStatus(event.workflowStatus) === 'Closed') ||
+      (statusGroup === 'Open' && !isClosedStatus(event.workflowStatus) && event.workflowStatus !== 'Historical Record') ||
+      (statusGroup === 'Closed' && isClosedStatus(event.workflowStatus)) ||
       (statusGroup === 'Engineering' && normalizeWorkflowStatus(event.workflowStatus) === 'Engineering Investigation');
 
     return (
@@ -2463,7 +2628,95 @@ function AiAnalysisPanel({ record }) {
   );
 }
 
+function CaseClosurePanel({ record, onRecordUpdate }) {
+  const status = normalizeWorkflowStatus(record.workflowStatus);
+  const closed = status.startsWith('Closed');
+  const engineeringStage = ['Engineering Investigation', 'AI Analysis', 'RCA In Progress', 'RCA'].includes(status);
+  const supervisorStage = status === 'Submitted for Supervisor Approval' || status === 'Returned for Clarification';
+  const stage = engineeringStage ? 'Engineering Investigation' : supervisorStage ? 'Supervisor Review' : 'Draft';
+  const closureStatus = engineeringStage ? 'Closed by Engineering' : supervisorStage ? 'Closed at Supervisor Stage' : 'Closed at Operator Stage';
+  const employees = engineeringStage ? getActiveConfigOptions(storageKeys.authorizedApprovers, ['Salvador Maligsa']) : getActiveEmployees();
+  const defaultCloser = engineeringStage && employees.includes('Salvador Maligsa') ? 'Salvador Maligsa' : '';
+  const [form, setForm] = useState({
+    closureDate: record.closureDate || '',
+    closureTime: record.closureTime || '',
+    closedBy: record.closedBy || defaultCloser,
+    closureReason: record.closureReason || '',
+    finalFindings: record.finalFindings || '',
+    resultAfterImmediateAction: record.resultAfterImmediateAction || '',
+    reopeningReason: ''
+  });
+  const [error, setError] = useState('');
+
+  const closeCase = () => {
+    if (!form.closureDate || !form.closureTime || !form.closedBy || !form.closureReason.trim() || !form.resultAfterImmediateAction.trim() || (engineeringStage && !form.finalFindings.trim())) {
+      setError('Complete all required closure fields before closing this record.');
+      return;
+    }
+    const updated = {
+      ...record,
+      ...form,
+      workflowStatus: closureStatus,
+      closureStage: stage,
+      closedAt: `${form.closureDate}T${form.closureTime}`,
+      changeHistory: [...(record.changeHistory || []), createAuditEntry('Downtime closed', {
+        editedBy: form.closedBy,
+        userRole: engineeringStage ? 'Engineering' : supervisorStage ? 'Supervisor' : 'Operator',
+        field: 'Workflow Status',
+        previousValue: record.workflowStatus,
+        newValue: closureStatus,
+        reason: form.closureReason,
+        notes: `Workflow stage: ${stage}`
+      })]
+    };
+    updateStoredDowntimeRecord(record.downtimeReference, () => updated);
+    onRecordUpdate(updated);
+  };
+
+  const reopenCase = () => {
+    if (!form.reopeningReason.trim()) {
+      setError('A Reopening Reason is required.');
+      return;
+    }
+    const updated = {
+      ...record,
+      workflowStatus: 'Engineering Investigation',
+      reopened: true,
+      changeHistory: [...(record.changeHistory || []), createAuditEntry('Downtime reopened', {
+        editedBy: 'AFNZ System Administrator',
+        userRole: 'System Administrator',
+        field: 'Workflow Status',
+        previousValue: record.workflowStatus,
+        newValue: 'Engineering Investigation',
+        reason: form.reopeningReason
+      })]
+    };
+    updateStoredDowntimeRecord(record.downtimeReference, () => updated);
+    onRecordUpdate(updated);
+  };
+
+  if (closed) {
+    return <Panel title="Closed Record" icon={LockKeyhole}><p className="text-sm text-slate-600 dark:text-slate-400">This downtime record is read-only. A System Administrator or Engineering Head may reopen it with a mandatory reason.</p><div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]"><textarea className={`${inputClass} min-h-20`} value={form.reopeningReason} onChange={(event) => setForm((current) => ({ ...current, reopeningReason: event.target.value }))} placeholder="Reopening Reason" /><button type="button" onClick={reopenCase} className="self-end rounded-md bg-factory-amber px-4 py-2.5 text-sm font-semibold text-white">Reopen Record</button></div>{error ? <p className="mt-2 text-sm text-factory-red">{error}</p> : null}</Panel>;
+  }
+
+  return (
+    <Panel title={`Close Downtime - ${stage}`} icon={ShieldCheck}>
+      <div className="grid gap-4 md:grid-cols-2">
+        <FormField label={engineeringStage ? 'Engineering Closure Date' : 'Closure Date'} required><input type="date" className={inputClass} value={form.closureDate} onChange={(event) => setForm((current) => ({ ...current, closureDate: event.target.value }))} /></FormField>
+        <FormField label={engineeringStage ? 'Engineering Closure Time' : 'Closure Time'} required><input type="time" className={inputClass} value={form.closureTime} onChange={(event) => setForm((current) => ({ ...current, closureTime: event.target.value }))} /></FormField>
+        <FormField label="Closed By" required help={engineeringStage ? 'Defaults to the Engineering Head but may be changed to another authorized employee.' : ''}><select className={inputClass} value={form.closedBy} onChange={(event) => setForm((current) => ({ ...current, closedBy: event.target.value }))}><option value="">Select employee</option>{employees.map((name) => <option key={name}>{name}</option>)}</select></FormField>
+        <FormField label="Closure Reason" required><textarea className={`${inputClass} min-h-24`} value={form.closureReason} onChange={(event) => setForm((current) => ({ ...current, closureReason: event.target.value }))} /></FormField>
+        {engineeringStage ? <FormField label="Final Findings" required><textarea className={`${inputClass} min-h-24`} value={form.finalFindings} onChange={(event) => setForm((current) => ({ ...current, finalFindings: event.target.value }))} /></FormField> : <FormField label="Immediate Action Taken" required><textarea className={`${inputClass} min-h-24`} value={record.immediateActionTaken || ''} readOnly /></FormField>}
+        <FormField label="Result After Immediate Action" required><textarea className={`${inputClass} min-h-24`} value={form.resultAfterImmediateAction} onChange={(event) => setForm((current) => ({ ...current, resultAfterImmediateAction: event.target.value }))} /></FormField>
+      </div>
+      {error ? <p className="mt-3 text-sm text-factory-red">{error}</p> : null}
+      <button type="button" onClick={closeCase} className="mt-4 rounded-md bg-factory-green px-4 py-2.5 text-sm font-semibold text-white">Close Downtime</button>
+    </Panel>
+  );
+}
+
 function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
+  const activeResponsibilities = getActiveConfigOptions(storageKeys.responsibilityCategories, responsibilityOptions);
   const [form, setForm] = useState({
     problemStatement: record.problemStatement || record.whatHappened || record.description || '',
     investigationNotes: record.investigationNotes || '',
@@ -2471,7 +2724,8 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
     findings: record.findings || '',
     preliminaryCause: record.preliminaryCause || '',
     rcaRequired: record.rcaRequired === 'Yes' ? 'Yes' : record.rcaRequired === 'No' ? 'No' : '',
-    attachmentNames: record.engineeringAttachments || []
+    attachmentNames: record.engineeringAttachments || [],
+    responsibilityCategories: record.engineeringResponsibilityCategories || record.initialResponsibilityCategories || String(record.initialResponsibilityCategory || '').split(',').map((value) => value.trim()).filter(Boolean)
   });
 
   const saveInvestigation = (closeWithoutRca = false) => {
@@ -2481,6 +2735,8 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
       : rcaRequired === 'Yes'
         ? 'RCA In Progress'
         : 'Engineering Investigation';
+    const previousCategories = record.engineeringResponsibilityCategories || record.initialResponsibilityCategories || [];
+    const categoriesChanged = JSON.stringify(previousCategories) !== JSON.stringify(form.responsibilityCategories);
     const updates = {
       ...form,
       rcaRequired,
@@ -2489,6 +2745,13 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
       engineeringAttachments: form.attachmentNames,
       changeHistory: [
         ...(record.changeHistory || []),
+        ...(categoriesChanged ? [createAuditEntry('Engineering changed responsibility category', {
+          editedBy: record.assignedInvestigator || demoUsers.engineer.name,
+          userRole: 'Engineering',
+          field: 'Responsibility Category',
+          previousValue: previousCategories.join(', '),
+          newValue: form.responsibilityCategories.join(', ')
+        })] : []),
         createAuditEntry(rcaRequired === 'Yes' ? 'RCA created from Engineering decision' : closeWithoutRca ? 'Investigation closed without RCA' : 'Engineering investigation updated', {
           editedBy: record.assignedInvestigator || demoUsers.engineer.name,
           userRole: 'Engineering',
@@ -2519,6 +2782,9 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
         <FormField label="Evidence"><textarea className={`${inputClass} min-h-28`} value={form.evidence} onChange={(event) => setForm((current) => ({ ...current, evidence: event.target.value }))} placeholder="Inspection results, measurements, alarm logs, and supporting evidence" /></FormField>
         <FormField label="Findings"><textarea className={`${inputClass} min-h-28`} value={form.findings} onChange={(event) => setForm((current) => ({ ...current, findings: event.target.value }))} /></FormField>
         <FormField label="Preliminary Cause" span="lg:col-span-2"><textarea className={`${inputClass} min-h-24`} value={form.preliminaryCause} onChange={(event) => setForm((current) => ({ ...current, preliminaryCause: event.target.value }))} /></FormField>
+        <FormField label="Engineering Responsibility Category" span="lg:col-span-2" help="Engineering may update the operator's initial assessment. Every change is logged.">
+          <div className="grid gap-2 md:grid-cols-2">{activeResponsibilities.map((name) => { const description = responsibilityDefinitions.find(([item]) => item === name)?.[1] || 'Administrator-configured initial assessment category.'; return <label key={name} className="rounded-md border border-factory-line p-3 dark:border-slate-700"><span className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={form.responsibilityCategories.includes(name)} onChange={() => setForm((current) => ({ ...current, responsibilityCategories: current.responsibilityCategories.includes(name) ? current.responsibilityCategories.filter((item) => item !== name) : [...current.responsibilityCategories, name] }))} /> {name}</span><span className="mt-1 block text-xs text-slate-500">{description}</span></label>; })}</div>
+        </FormField>
         <FormField label="Photos and Attachments" span="lg:col-span-2">
           <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className={inputClass} onChange={(event) => setForm((current) => ({ ...current, attachmentNames: [...event.target.files].map((file) => file.name) }))} />
         </FormField>
@@ -2912,6 +3178,9 @@ export function DowntimeCase() {
                 ['Batch Number', record.batchNumber],
                 ['Planned or Unplanned', record.plannedType],
                 ['Initial Responsibility Category', record.initialResponsibilityCategory],
+                ['Downtime Priority', record.priority || record.severity],
+                ['Parent Equipment', record.parentEquipment || record.machine],
+                ['Child Equipment', record.childEquipment || 'Not specified'],
                 ['Reporter', record.reporter || record.reporterName],
                 ['Assigned Supervisor', record.assignedSupervisor || demoUsers.supervisor.name],
                 ['Assigned Engineering', record.assignedInvestigator],
@@ -2924,6 +3193,7 @@ export function DowntimeCase() {
                 <strong>{editable ? 'Editing allowed:' : 'Editing restricted:'}</strong> {editable ? 'The original encoder or assigned supervisor may update this case while it is in the early workflow states.' : lockedMessage}
               </div>
               <DowntimeEditPanel record={record} onRecordUpdate={setCaseOverride} />
+              <CaseClosurePanel record={record} onRecordUpdate={setCaseOverride} />
             </div>
           ) : null}
 
@@ -2932,7 +3202,8 @@ export function DowntimeCase() {
               <DetailGrid rows={[
                 ['Reporter', record.reporter || record.reporterName],
                 ['Department', record.department],
-                ['Machine', record.machine],
+                ['Parent Equipment', record.parentEquipment || record.machine],
+                ['Child Equipment', record.childEquipment || 'Not specified'],
                 ['Product / SKU', record.product || record.productSku],
                 ['Batch Number', record.batchNumber],
                 ['Start Date/Time', record.startDateTime || record.date],
@@ -3003,13 +3274,11 @@ export function DowntimeCase() {
 }
 
 export function SupervisorReview() {
+  const records = getCombinedWorkQueueEvents().filter((record) => ['Submitted for Supervisor Approval', 'Returned for Clarification'].includes(normalizeWorkflowStatus(record.workflowStatus)));
   return (
     <ShellPage title="Supervisor Review" eyebrow="Production supervisor approval queue">
       <Panel title="Supervisor Review Queue" icon={ShieldCheck}>
-        <div className="py-10 text-center">
-          <div className="font-semibold text-factory-ink dark:text-white">No downtime records are awaiting supervisor review.</div>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Submitted operator reports will appear here.</p>
-        </div>
+        {!records.length ? <div className="py-10 text-center"><div className="font-semibold text-factory-ink dark:text-white">No downtime records are awaiting supervisor review.</div><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Submitted operator reports will appear here.</p></div> : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead><tr className="border-b border-factory-line text-xs uppercase tracking-wide text-slate-500 dark:border-slate-700"><th className="py-3 pr-3">Reference</th><th className="py-3 pr-3">Reporter</th><th className="py-3 pr-3">Department</th><th className="py-3 pr-3">Parent Equipment</th><th className="py-3 pr-3">Duration</th><th className="py-3 pr-3">Status</th><th className="py-3">Action</th></tr></thead><tbody>{records.map((record) => <tr key={record.downtimeReference} className="border-b border-factory-line dark:border-slate-700"><td className="py-3 pr-3 font-semibold text-factory-teal">{record.downtimeReference}</td><td className="py-3 pr-3">{record.reporter || record.reporterName}</td><td className="py-3 pr-3">{record.department}</td><td className="py-3 pr-3">{record.parentEquipment || record.machine}</td><td className="py-3 pr-3">{record.minutes || record.downtimeMinutes} min</td><td className="py-3 pr-3">{getStatusMeta(record.workflowStatus).label}</td><td className="py-3"><Link to={`/downtime-case/${record.downtimeReference}`} className="font-semibold text-factory-teal">Review Case</Link></td></tr>)}</tbody></table></div>}
       </Panel>
     </ShellPage>
   );
@@ -3086,7 +3355,7 @@ export function Reports() {
   const workQueueEvents = getCombinedWorkQueueEvents();
   const departmentMinutes = countBy(workQueueEvents, 'department');
   const plannedCount = workQueueEvents.filter(isPlannedDowntime).length;
-  const closedCount = workQueueEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Closed').length;
+  const closedCount = workQueueEvents.filter((event) => isClosedStatus(event.workflowStatus)).length;
 
   return (
     <ShellPage title="Reports" eyebrow="Operational reporting">
@@ -3104,13 +3373,14 @@ export function Reports() {
 }
 
 export function Machines() {
-  const [machines, setMachines] = useState(() => getMachineMaster());
+  const [machines, setMachines] = useState(() => getEquipmentMaster());
   const [editingId, setEditingId] = useState('');
   const [draft, setDraft] = useState({ name: '', department: 'Production', status: 'Active' });
+  const [childDraft, setChildDraft] = useState({ parentId: '', name: '' });
 
   const persistMachines = (next) => {
     setMachines(next);
-    writeStoredArray(storageKeys.machineMaster, next);
+    writeStoredArray(storageKeys.equipmentMaster, next);
   };
 
   const resetDraft = () => {
@@ -3124,7 +3394,7 @@ export function Machines() {
     if (editingId) {
       persistMachines(machines.map((machine) => machine.id === editingId ? { ...machine, name: draft.name.trim(), department: draft.department, status: draft.status } : machine));
     } else {
-      persistMachines([...machines, { id: `machine-${Date.now()}`, name: draft.name.trim(), department: draft.department, status: draft.status }]);
+      persistMachines([...machines, { id: `equipment-${Date.now()}`, name: draft.name.trim(), department: draft.department, status: draft.status, children: [] }]);
     }
     resetDraft();
   };
@@ -3139,6 +3409,17 @@ export function Machines() {
     persistMachines(machines.map((item) => item.id === machine.id ? { ...item, status } : item));
   };
 
+  const addChild = (event) => {
+    event.preventDefault();
+    if (!childDraft.parentId || !childDraft.name.trim()) return;
+    persistMachines(machines.map((machine) => machine.id === childDraft.parentId ? { ...machine, children: [...(machine.children || []), { id: `child-${Date.now()}`, name: childDraft.name.trim(), status: 'Active' }] } : machine));
+    setChildDraft({ parentId: childDraft.parentId, name: '' });
+  };
+
+  const toggleChild = (parentId, childId) => {
+    persistMachines(machines.map((machine) => machine.id === parentId ? { ...machine, children: machine.children.map((child) => child.id === childId ? { ...child, status: child.status === 'Active' ? 'Inactive' : 'Active' } : child) } : machine));
+  };
+
   return (
     <ShellPage title="Machines" eyebrow="Machine master administration">
       <Panel title={editingId ? 'Edit Machine' : 'Add Machine'} icon={Wrench}>
@@ -3148,6 +3429,14 @@ export function Machines() {
           <FormField label="Status" required><select className={inputClass} value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}><option>Active</option><option>Inactive</option></select></FormField>
           <div className="flex items-end gap-2"><button type="submit" className="inline-flex items-center gap-2 rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> {editingId ? 'Save' : 'Add Machine'}</button>{editingId ? <button type="button" onClick={resetDraft} className="rounded-md border border-factory-line p-2.5 text-slate-600 dark:border-slate-700 dark:text-slate-300" aria-label="Cancel editing"><X size={18} /></button> : null}</div>
         </form>
+      </Panel>
+      <Panel title="Child Equipment Administration" icon={ListChecks}>
+        <form onSubmit={addChild} className="grid gap-4 md:grid-cols-[1fr_1fr_auto]">
+          <FormField label="Parent Equipment" required><select className={inputClass} value={childDraft.parentId} onChange={(event) => setChildDraft((current) => ({ ...current, parentId: event.target.value }))}><option value="">Select parent</option>{machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.department} - {machine.name}</option>)}</select></FormField>
+          <FormField label="Child Equipment Name" required><input className={inputClass} value={childDraft.name} onChange={(event) => setChildDraft((current) => ({ ...current, name: event.target.value }))} /></FormField>
+          <button type="submit" className="self-end rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white">Add Child</button>
+        </form>
+        {childDraft.parentId ? <div className="mt-4 flex flex-wrap gap-2">{(machines.find((machine) => machine.id === childDraft.parentId)?.children || []).map((child) => <button key={child.id} type="button" onClick={() => toggleChild(childDraft.parentId, child.id)} className={`rounded-md border px-3 py-2 text-sm ${child.status === 'Active' ? 'border-emerald-300 text-emerald-700' : 'border-slate-300 text-slate-500 line-through'}`}>{child.name} - {child.status}</button>)}</div> : null}
       </Panel>
       <Panel title="Machine Master" icon={Factory}>
         {!machines.length ? (
@@ -3174,7 +3463,7 @@ export function Machines() {
 
 export function MachineProfile() {
   const { machineId } = useParams();
-  const machine = getMachineMaster().map(createMachineProfile).find((item) => item.slug === machineId);
+  const machine = getEquipmentMaster().map(createMachineProfile).find((item) => item.slug === machineId);
   const [activeTab, setActiveTab] = useState('Downtime History');
   const tabs = ['Downtime History', 'Repairs and Actions', 'Investigations', 'FMEA', 'Trends'];
   if (!machine) {
@@ -3311,25 +3600,50 @@ export function Departments() {
 }
 
 export function Users() {
+  const [employees, setEmployees] = useState(() => getEmployeeMaster());
+  const [name, setName] = useState('');
+  const persist = (next) => {
+    setEmployees(next);
+    writeStoredArray(storageKeys.employeeMaster, next);
+  };
+  const addEmployee = (event) => {
+    event.preventDefault();
+    if (!name.trim()) return;
+    persist([...employees, { id: `employee-${Date.now()}`, name: name.trim(), status: 'Active' }].sort((a, b) => a.name.localeCompare(b.name)));
+    setName('');
+  };
   return (
-    <ShellPage title="Users" eyebrow="Access placeholder">
-      <PlaceholderGrid items={[
-        { icon: UsersIcon, title: 'Supervisors', text: 'Role cards will define who can review, approve, and close downtime investigations.' },
-        { icon: Factory, title: 'Operators', text: 'Operator access placeholders are ready for line-specific downtime entry permissions.' },
-        { icon: ShieldCheck, title: 'Administrators', text: 'Admin role placeholders are prepared for user management and configuration access.' }
-      ]} />
+    <ShellPage title="Users" eyebrow="Employee dropdown administration">
+      <Panel title="Employee Dropdown List" icon={UsersIcon}>
+        <form onSubmit={addEmployee} className="flex gap-3"><input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} placeholder="Employee name" /><button className="rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Add Employee</button></form>
+        <p className="mt-3 text-sm text-slate-500">Names are sourced from the Manpower sheet. Employment numbers, dates, positions, and other personal information are not stored here.</p>
+        <div className="mt-4 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{employees.map((employee) => <button key={employee.id} type="button" onClick={() => persist(employees.map((item) => item.id === employee.id ? { ...item, status: item.status === 'Active' ? 'Inactive' : 'Active' } : item))} className={`flex items-center justify-between rounded-md border p-3 text-left text-sm ${employee.status === 'Active' ? 'border-emerald-200' : 'border-slate-300 text-slate-500'}`}><span>{employee.name}</span><span className="text-xs font-semibold">{employee.status}</span></button>)}</div>
+      </Panel>
     </ShellPage>
   );
+}
+
+function ConfigurationList({ title, storageKey, defaults }) {
+  const normalize = (items) => items.map((item, index) => typeof item === 'string' ? { id: `${storageKey}-${index}`, name: item, status: 'Active' } : item);
+  const [items, setItems] = useState(() => normalize(readStoredArray(storageKey, defaults)));
+  const [name, setName] = useState('');
+  const persist = (next) => {
+    setItems(next);
+    writeStoredArray(storageKey, next);
+  };
+  return <Panel title={title} icon={SettingsIcon}><div className="flex gap-2"><input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} placeholder={`Add ${title.toLowerCase()}`} /><button type="button" onClick={() => { if (!name.trim()) return; persist([...items, { id: `${storageKey}-${Date.now()}`, name: name.trim(), status: 'Active' }]); setName(''); }} className="rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Add</button></div><div className="mt-3 flex flex-wrap gap-2">{items.map((item) => <button key={item.id} type="button" onClick={() => persist(items.map((entry) => entry.id === item.id ? { ...entry, status: entry.status === 'Active' ? 'Inactive' : 'Active' } : entry))} className={`rounded-md border px-3 py-2 text-sm ${item.status === 'Active' ? 'border-emerald-200 text-emerald-700' : 'border-slate-300 text-slate-500 line-through'}`}>{item.name} - {item.status}</button>)}</div></Panel>;
 }
 
 export function Settings() {
   return (
     <ShellPage title="Settings" eyebrow="System configuration">
-      <PlaceholderGrid items={[
-        { icon: SettingsIcon, title: 'Downtime Categories', text: 'Configurable loss groups, reason codes, and escalation thresholds will be managed here.' },
-        { icon: Building2, title: 'Site Structure', text: 'Placeholder for departments, lines, machines, and shift calendars.' },
-        { icon: Bot, title: 'Analysis Preferences', text: 'Future decision-support settings and recommendation controls will appear in this area.' }
-      ]} />
+      <div className="space-y-5">
+        <ConfigurationList title="Authorized Engineering Closure Approvers" storageKey={storageKeys.authorizedApprovers} defaults={['Salvador Maligsa']} />
+        <ConfigurationList title="Production Impact Options" storageKey={storageKeys.productionImpacts} defaults={productionImpactDefaults} />
+        <ConfigurationList title="Responsibility Categories" storageKey={storageKeys.responsibilityCategories} defaults={responsibilityOptions} />
+        <ConfigurationList title="Shift Options" storageKey={storageKeys.shiftOptions} defaults={defaultShiftOptions} />
+        <Panel title="Equipment Administration" icon={Factory}><p className="text-sm text-slate-600 dark:text-slate-400">Parent and Child Equipment are managed from the Machines page. Values can be activated or deactivated without deleting historical links.</p><Link to="/machines" className="mt-3 inline-flex rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Open Equipment Administration</Link></Panel>
+      </div>
     </ShellPage>
   );
 }
