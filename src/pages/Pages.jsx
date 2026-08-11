@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { initialMachineMaster } from '../data/machineMaster.js';
 import { initialEquipmentMaster } from '../data/equipmentMaster.js';
 import { initialEmployeeMaster } from '../data/employeeMaster.js';
+import { createSharedDowntime, downloadAdminExport, readSharedArray, saveApplicationUser, saveSharedCollection, updateSharedDowntime, uploadSharedAttachments, useSharedData } from '../sharedData.jsx';
+import { useAuth } from '../auth.jsx';
 import {
   Activity,
   AlertCircle,
@@ -210,11 +212,7 @@ function createAuditEntry(action, details = {}) {
 }
 
 function updateStoredDowntimeRecord(reference, updater) {
-  const records = readStoredArray(storageKeys.downtimeRecords, []);
-  writeStoredArray(
-    storageKeys.downtimeRecords,
-    records.map((record) => (getDowntimeReference(record) === reference ? updater(record) : record))
-  );
+  return updateSharedDowntime(reference, updater);
 }
 
 function normalizeApplicationRecord(record) {
@@ -222,8 +220,8 @@ function normalizeApplicationRecord(record) {
   return {
     ...record,
     downtimeReference: getDowntimeReference(record),
-    investigationReference: record.investigationReference || `AFNZ-INV-${getReferenceYear(record.startDateTime)}-${String(getDowntimeReference(record)).slice(-4)}`,
-    rcaReference: record.rcaReference || `AFNZ-RCA-${getReferenceYear(record.startDateTime)}-${String(getDowntimeReference(record)).slice(-4)}`,
+    investigationReference: record.investigationReference || '',
+    rcaReference: record.rcaReference || '',
     date: record.startDateTime?.slice(0, 10) || 'Not available',
     product: record.productSku || 'Not recorded in application entry',
     minutes: record.downtimeMinutes ?? 0,
@@ -283,15 +281,15 @@ function sortWorkQueueEvents(events, sortMode) {
 
 function canEditDowntimeRecord(record, user = demoUsers.operator) {
   if (record.source === 'Historical Record' || record.workflowStatus === 'Historical Record') {
-    return user.role === 'Administrator';
+    return user.role === 'System Administrator';
   }
   const status = normalizeWorkflowStatus(record.workflowStatus);
   if (status.startsWith('Closed')) return false;
   if (editableOperatorStatuses.includes(status)) {
-    return user.role === 'Administrator' || user.role === 'Supervisor' || record.reporterName === user.name || record.reporter === user.name || user.role === 'Operator';
+    return user.role === 'System Administrator' || user.role === 'Supervisor' || ((record.reporterName === user.name || record.reporter === user.name) && user.role === 'Operator');
   }
   if (['Engineering Investigation', 'AI Analysis', 'RCA In Progress', 'RCA'].includes(status)) {
-    return user.role === 'Engineering' || user.role === 'Administrator';
+    return ['Engineering', 'Engineering Manager', 'System Administrator'].includes(user.role);
   }
   return false;
 }
@@ -407,13 +405,7 @@ function calculateDowntimeFromFields(date, startTime, endTime, ongoing) {
 }
 
 function readStoredArray(key, fallback = []) {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const stored = window.localStorage.getItem(key);
-    return stored ? JSON.parse(stored) : fallback;
-  } catch {
-    return fallback;
-  }
+  return readSharedArray(key, fallback);
 }
 
 function getMachineMaster() {
@@ -460,14 +452,12 @@ function getActiveMachinesForDepartment(department) {
 }
 
 function writeStoredArray(key, records) {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(key, JSON.stringify(records));
-  window.dispatchEvent(new Event('afnz-data-updated'));
+  return saveSharedCollection(key, records);
 }
 
 function appendStoredRecord(key, record) {
-  const current = readStoredArray(key, []);
-  writeStoredArray(key, [record, ...current]);
+  if (key !== storageKeys.downtimeRecords) return Promise.reject(new Error('Unsupported record collection.'));
+  return createSharedDowntime(record);
 }
 
 function countBy(events, key) {
@@ -487,7 +477,7 @@ function ShellPage({ title, eyebrow, children }) {
           <h1 className="mt-1 text-2xl font-semibold text-factory-ink dark:text-white">{title}</h1>
         </div>
         <div className="rounded-md border border-factory-line bg-white px-3 py-2 text-sm font-medium text-factory-steel shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-          Demo Environment
+          Live Operations
         </div>
       </section>
       {children}
@@ -1502,7 +1492,7 @@ export function Dashboard() {
       <div className="rounded-lg border border-factory-line bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr_0.9fr]">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-teal dark:text-cyan-300">Demo Environment</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-teal dark:text-cyan-300">Live Operations</p>
             <h2 className="mt-2 text-xl font-semibold text-factory-ink dark:text-white">Executive downtime performance</h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
               Dashboard metrics are calculated from downtime records created in this demonstration environment.
@@ -1645,6 +1635,7 @@ export function Dashboard() {
 
 export function RecordDowntime() {
   const [form, setForm] = useState(initialDowntimeForm);
+  const [pendingFiles, setPendingFiles] = useState([]);
   const [savedRecords, setSavedRecords] = useState([]);
   const [latestSubmitted, setLatestSubmitted] = useState(null);
   const [aiAnalysis, setAiAnalysis] = useState(null);
@@ -1730,9 +1721,6 @@ export function RecordDowntime() {
     }
     const parentEquipment = resolvedParentEquipment(form);
     const childEquipment = resolvedChildEquipment(form);
-    const downtimeReference = getNextReference('AFNZ-DT', startDateTime);
-    const year = getReferenceYear(startDateTime);
-    const sequence = downtimeReference.slice(-4);
     return {
       ...form,
       parentEquipment,
@@ -1745,11 +1733,8 @@ export function RecordDowntime() {
       startDateTime,
       endDateTime,
       id: `dt-${Date.now()}`,
-      downtimeReference,
-      investigationReference: `AFNZ-INV-${year}-${sequence}`,
-      rcaReference: `AFNZ-RCA-${year}-${sequence}`,
-      encodedBy: form.reporterName || demoUsers.operator.name,
-      assignedSupervisor: demoUsers.supervisor.name,
+      encodedBy: form.reporterName,
+      assignedSupervisor: '',
       downtimeMinutes,
       workflowStatus: status,
       submittedAt: new Date().toLocaleString(),
@@ -1757,7 +1742,7 @@ export function RecordDowntime() {
         createAuditEntry('Created Downtime', {
           editedBy: form.reporterName || demoUsers.operator.name,
           userRole: 'Operator',
-          notes: `Created downtime record ${downtimeReference}.`
+          notes: 'Created downtime record.'
         }),
         createAuditEntry(status === 'Draft' ? 'Saved Draft' : 'Submitted for Approval', {
           editedBy: form.reporterName || demoUsers.operator.name,
@@ -1770,14 +1755,16 @@ export function RecordDowntime() {
     };
   }
 
-  function handleSaveDraft() {
+  async function handleSaveDraft() {
     const draft = buildRecord('Draft');
-    setSavedRecords((current) => [draft, ...current]);
-    appendStoredRecord(storageKeys.downtimeRecords, draft);
+    const saved = await appendStoredRecord(storageKeys.downtimeRecords, draft);
+    if (pendingFiles.length) await uploadSharedAttachments(saved.downtimeReference, pendingFiles);
+    setSavedRecords((current) => [saved, ...current]);
+    setLatestSubmitted(saved);
     setForm((current) => ({ ...current, workflowStatus: 'Draft' }));
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     const errors = validateDirectDowntime(form, downtimeMinutes);
     setValidationErrors(errors);
@@ -1788,9 +1775,10 @@ export function RecordDowntime() {
       ...buildRecord('Submitted for Supervisor Approval'),
       workflowStatus: 'Submitted for Supervisor Approval',
     };
-    setSavedRecords((current) => [submitted, ...current]);
-    appendStoredRecord(storageKeys.downtimeRecords, submitted);
-    setLatestSubmitted(submitted);
+    const saved = await appendStoredRecord(storageKeys.downtimeRecords, submitted);
+    if (pendingFiles.length) await uploadSharedAttachments(saved.downtimeReference, pendingFiles);
+    setSavedRecords((current) => [saved, ...current]);
+    setLatestSubmitted(saved);
     setAiAnalysis(null);
     setForm((current) => ({ ...current, workflowStatus: 'Submitted for Supervisor Approval' }));
   }
@@ -1821,7 +1809,7 @@ export function RecordDowntime() {
     setLatestSubmitted((current) => ({ ...current, aiStatus: 'Generated', aiGenerated: true, aiAnalysis: analysis }));
   }
 
-  function handleCloseDowntime() {
+  async function handleCloseDowntime() {
     const errors = validateDirectDowntime(form, downtimeMinutes);
     if (!form.closureDate) errors.closureDate = 'Closure Date is required.';
     if (!form.closureTime) errors.closureTime = 'Closure Time is required.';
@@ -1841,8 +1829,8 @@ export function RecordDowntime() {
       reason: form.closureReason,
       notes: `Closed at Draft stage by ${form.closedBy}.`
     }));
-    appendStoredRecord(storageKeys.downtimeRecords, closed);
-    setLatestSubmitted(closed);
+    const saved = await appendStoredRecord(storageKeys.downtimeRecords, closed);
+    setLatestSubmitted(saved);
     setForm((current) => ({ ...current, workflowStatus: closed.workflowStatus }));
   }
 
@@ -1938,7 +1926,7 @@ export function RecordDowntime() {
           <Panel title="Section 5 - Evidence" icon={FileText}>
             <div className="grid gap-4 lg:grid-cols-2">
               <FormField label="Photo or video attachments" span="lg:col-span-2">
-                <input type="file" multiple accept="image/*,video/*" className={inputClass} onChange={(event) => updateField('attachments', Array.from(event.target.files).map((file) => file.name))} />
+                <input type="file" multiple accept="image/*,video/*,.pdf" className={inputClass} onChange={(event) => { const files = Array.from(event.target.files); setPendingFiles(files); updateField('attachments', files.map((file) => file.name)); }} />
                 {form.attachments.length ? <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{form.attachments.join(', ')}</p> : null}
               </FormField>
               <FormField label="Additional Notes" span="lg:col-span-2">
@@ -3104,7 +3092,46 @@ function RcaImprovementWorkspace({ record, onRecordUpdate }) {
   );
 }
 
+function SupervisorReviewActions({ record, onRecordUpdate }) {
+  const { currentUser } = useAuth();
+  const [comments, setComments] = useState(record.supervisorComments || '');
+  const [message, setMessage] = useState('');
+  const pending = ['Submitted for Supervisor Approval', 'Returned for Clarification'].includes(normalizeWorkflowStatus(record.workflowStatus));
+  if (currentUser.role !== 'Supervisor' && currentUser.role !== 'System Administrator') return null;
+  if (!pending) return <div className="mt-4 rounded-md border border-factory-line bg-factory-panel p-3 text-sm dark:border-slate-700 dark:bg-slate-800">Supervisor review is complete and the original operator report is locked.</div>;
+
+  const applyDecision = async (decision) => {
+    if (decision === 'Returned for Clarification' && !comments.trim()) {
+      setMessage('A supervisor comment is required when returning a record for clarification.');
+      return;
+    }
+    const updated = {
+      ...record,
+      workflowStatus: decision,
+      supervisorComments: comments.trim(),
+      approvedBy: decision === 'Engineering Investigation' ? currentUser.name : record.approvedBy,
+      approvalDateTime: decision === 'Engineering Investigation' ? new Date().toISOString() : record.approvalDateTime,
+      assignedSupervisor: currentUser.name,
+      auditNote: comments.trim()
+    };
+    try {
+      const saved = await updateStoredDowntimeRecord(record.downtimeReference, () => updated);
+      onRecordUpdate(saved || updated);
+      setMessage(decision === 'Engineering Investigation' ? 'Record approved and released to Engineering.' : 'Record returned for clarification.');
+    } catch (error) {
+      setMessage(error.message);
+    }
+  };
+
+  return <div className="mt-4 rounded-md border border-factory-line p-4 dark:border-slate-700">
+    <FormField label="Supervisor Comments" help="Required when returning for clarification; optional when approving."><textarea className={`${inputClass} min-h-24`} value={comments} onChange={(event) => setComments(event.target.value)} /></FormField>
+    <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => applyDecision('Engineering Investigation')} className="rounded-md bg-factory-green px-4 py-2 text-sm font-semibold text-white">Approve</button><button type="button" onClick={() => applyDecision('Engineering Investigation')} className="rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Edit &amp; Approve</button><button type="button" onClick={() => applyDecision('Returned for Clarification')} className="rounded-md border border-factory-amber px-4 py-2 text-sm font-semibold text-factory-amber">Return for Clarification</button></div>
+    {message ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{message}</p> : null}
+  </div>;
+}
+
 export function DowntimeCase() {
+  const { currentUser } = useAuth();
   const { reference } = useParams();
   const [caseParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState(caseParams.get('tab') || 'Overview');
@@ -3124,7 +3151,7 @@ export function DowntimeCase() {
     );
   }
 
-  const editable = canEditDowntimeRecord(record, demoUsers.operator);
+  const editable = canEditDowntimeRecord(record, currentUser);
   const lockedMessage = record.source === 'Historical Record'
     ? 'Historical imported records are read-only unless edited by an Administrator.'
     : 'Operator report fields are locked once Engineering Investigation begins. Closed records cannot be edited.';
@@ -3225,7 +3252,7 @@ export function DowntimeCase() {
           ) : null}
 
           {activeTab === 'Supervisor Review' ? (
-            <DetailGrid rows={[
+            <div><DetailGrid rows={[
               ['Downtime Reference', record.downtimeReference],
               ['Review Status', normalizeWorkflowStatus(record.workflowStatus)],
               ['Approved By', record.approvedBy || 'Pending'],
@@ -3234,7 +3261,7 @@ export function DowntimeCase() {
               ['Priority', record.priority || record.severity || 'Normal'],
               ['Urgent Escalation', record.urgent ? 'Yes' : 'No'],
               ['Available Actions', 'Approve, Edit & Approve, Return for Clarification']
-            ]} />
+            ]} /><SupervisorReviewActions record={record} onRecordUpdate={setCaseOverride} /></div>
           ) : null}
 
           {activeTab === 'AI Preliminary Analysis' ? (
@@ -3373,6 +3400,7 @@ export function Reports() {
 }
 
 export function Machines() {
+  const { currentUser } = useAuth();
   const [machines, setMachines] = useState(() => getEquipmentMaster());
   const [editingId, setEditingId] = useState('');
   const [draft, setDraft] = useState({ name: '', department: 'Production', status: 'Active' });
@@ -3422,22 +3450,22 @@ export function Machines() {
 
   return (
     <ShellPage title="Machines" eyebrow="Machine master administration">
-      <Panel title={editingId ? 'Edit Machine' : 'Add Machine'} icon={Wrench}>
+      {currentUser.role === 'System Administrator' ? <Panel title={editingId ? 'Edit Machine' : 'Add Machine'} icon={Wrench}>
         <form onSubmit={saveMachine} className="grid gap-4 md:grid-cols-[1fr_220px_180px_auto]">
           <FormField label="Machine Name" required><input className={inputClass} value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Machine name" required /></FormField>
           <FormField label="Department" required><select className={inputClass} value={draft.department} onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))}>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></FormField>
           <FormField label="Status" required><select className={inputClass} value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}><option>Active</option><option>Inactive</option></select></FormField>
           <div className="flex items-end gap-2"><button type="submit" className="inline-flex items-center gap-2 rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white"><Plus size={17} /> {editingId ? 'Save' : 'Add Machine'}</button>{editingId ? <button type="button" onClick={resetDraft} className="rounded-md border border-factory-line p-2.5 text-slate-600 dark:border-slate-700 dark:text-slate-300" aria-label="Cancel editing"><X size={18} /></button> : null}</div>
         </form>
-      </Panel>
-      <Panel title="Child Equipment Administration" icon={ListChecks}>
+      </Panel> : null}
+      {currentUser.role === 'System Administrator' ? <Panel title="Child Equipment Administration" icon={ListChecks}>
         <form onSubmit={addChild} className="grid gap-4 md:grid-cols-[1fr_1fr_auto]">
           <FormField label="Parent Equipment" required><select className={inputClass} value={childDraft.parentId} onChange={(event) => setChildDraft((current) => ({ ...current, parentId: event.target.value }))}><option value="">Select parent</option>{machines.map((machine) => <option key={machine.id} value={machine.id}>{machine.department} - {machine.name}</option>)}</select></FormField>
           <FormField label="Child Equipment Name" required><input className={inputClass} value={childDraft.name} onChange={(event) => setChildDraft((current) => ({ ...current, name: event.target.value }))} /></FormField>
           <button type="submit" className="self-end rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white">Add Child</button>
         </form>
         {childDraft.parentId ? <div className="mt-4 flex flex-wrap gap-2">{(machines.find((machine) => machine.id === childDraft.parentId)?.children || []).map((child) => <button key={child.id} type="button" onClick={() => toggleChild(childDraft.parentId, child.id)} className={`rounded-md border px-3 py-2 text-sm ${child.status === 'Active' ? 'border-emerald-300 text-emerald-700' : 'border-slate-300 text-slate-500 line-through'}`}>{child.name} - {child.status}</button>)}</div> : null}
-      </Panel>
+      </Panel> : null}
       <Panel title="Machine Master" icon={Factory}>
         {!machines.length ? (
           <div className="py-8 text-center"><div className="font-semibold text-factory-ink dark:text-white">No machines have been imported yet.</div><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Import the Equipment Mapping workbook or add a machine above.</p></div>
@@ -3600,8 +3628,12 @@ export function Departments() {
 }
 
 export function Users() {
+  const { currentUser } = useAuth();
+  const { users } = useSharedData();
   const [employees, setEmployees] = useState(() => getEmployeeMaster());
   const [name, setName] = useState('');
+  const [account, setAccount] = useState({ name: '', email: '', role: 'Operator', active: true });
+  const [accountMessage, setAccountMessage] = useState('');
   const persist = (next) => {
     setEmployees(next);
     writeStoredArray(storageKeys.employeeMaster, next);
@@ -3612,8 +3644,29 @@ export function Users() {
     persist([...employees, { id: `employee-${Date.now()}`, name: name.trim(), status: 'Active' }].sort((a, b) => a.name.localeCompare(b.name)));
     setName('');
   };
+  const addAccount = async (event) => {
+    event.preventDefault();
+    setAccountMessage('');
+    try {
+      await saveApplicationUser(account);
+      setAccount({ name: '', email: '', role: 'Operator', active: true });
+      setAccountMessage('Authorized user saved.');
+    } catch (error) {
+      setAccountMessage(error.message);
+    }
+  };
   return (
     <ShellPage title="Users" eyebrow="Employee dropdown administration">
+      {currentUser.role === 'System Administrator' ? <Panel title="Authorized Site Users" icon={ShieldCheck}>
+        <form onSubmit={addAccount} className="grid gap-3 md:grid-cols-[1fr_1fr_220px_auto]">
+          <FormField label="Display Name" required><input className={inputClass} value={account.name} onChange={(event) => setAccount((current) => ({ ...current, name: event.target.value }))} required /></FormField>
+          <FormField label="ChatGPT Email" required><input type="email" className={inputClass} value={account.email} onChange={(event) => setAccount((current) => ({ ...current, email: event.target.value }))} required /></FormField>
+          <FormField label="Role" required><select className={inputClass} value={account.role} onChange={(event) => setAccount((current) => ({ ...current, role: event.target.value }))}>{['Operator', 'Supervisor', 'Engineering', 'Engineering Manager', 'CEO', 'System Administrator'].map((role) => <option key={role}>{role}</option>)}</select></FormField>
+          <button className="self-end rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white">Authorize User</button>
+        </form>
+        {accountMessage ? <p className="mt-3 text-sm text-slate-600">{accountMessage}</p> : null}
+        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead><tr className="border-b text-xs uppercase text-slate-500"><th className="py-2">Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>{users.map((user) => <tr key={user.email} className="border-b"><td className="py-2 font-semibold">{user.name}</td><td>{user.email}</td><td>{user.role}</td><td>{user.active ? 'Active' : 'Inactive'}</td></tr>)}</tbody></table></div>
+      </Panel> : null}
       <Panel title="Employee Dropdown List" icon={UsersIcon}>
         <form onSubmit={addEmployee} className="flex gap-3"><input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} placeholder="Employee name" /><button className="rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Add Employee</button></form>
         <p className="mt-3 text-sm text-slate-500">Names are sourced from the Manpower sheet. Employment numbers, dates, positions, and other personal information are not stored here.</p>
@@ -3635,6 +3688,7 @@ function ConfigurationList({ title, storageKey, defaults }) {
 }
 
 export function Settings() {
+  const { currentUser } = useAuth();
   return (
     <ShellPage title="Settings" eyebrow="System configuration">
       <div className="space-y-5">
@@ -3643,6 +3697,7 @@ export function Settings() {
         <ConfigurationList title="Responsibility Categories" storageKey={storageKeys.responsibilityCategories} defaults={responsibilityOptions} />
         <ConfigurationList title="Shift Options" storageKey={storageKeys.shiftOptions} defaults={defaultShiftOptions} />
         <Panel title="Equipment Administration" icon={Factory}><p className="text-sm text-slate-600 dark:text-slate-400">Parent and Child Equipment are managed from the Machines page. Values can be activated or deactivated without deleting historical links.</p><Link to="/machines" className="mt-3 inline-flex rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Open Equipment Administration</Link></Panel>
+        {currentUser.role === 'System Administrator' ? <Panel title="System Backup Exports" icon={FileText}><p className="text-sm text-slate-600 dark:text-slate-400">Download shared operational data for controlled backup and audit use.</p><div className="mt-4 flex flex-wrap gap-2">{[['downtime', 'All Downtime Records'], ['investigations', 'Investigations'], ['rca', 'RCA'], ['change-history', 'Change History']].map(([type, label]) => <button key={type} type="button" onClick={() => downloadAdminExport(type)} className="rounded-md border border-factory-teal px-3 py-2 text-sm font-semibold text-factory-teal">Export {label}</button>)}</div></Panel> : null}
       </div>
     </ShellPage>
   );

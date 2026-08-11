@@ -58,7 +58,7 @@ function Sidebar({ isOpen, onClose, currentUser }) {
               Downtime Management System
             </div>
             <div className="mt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Demo Environment
+              AFNZ Downtime Management System
             </div>
           </div>
           <button
@@ -91,7 +91,7 @@ function Sidebar({ isOpen, onClose, currentUser }) {
               </NavLink>
             );
           })}
-          <div className="mt-5 border-t border-white/10 pt-4">
+          {currentUser.role === 'System Administrator' ? <div className="mt-5 border-t border-white/10 pt-4">
             <div className="flex items-center gap-3 px-3 pb-2 text-xs font-semibold uppercase tracking-[0.18em] text-factory-safety">
               <Settings size={15} />
               Administration
@@ -118,7 +118,7 @@ function Sidebar({ isOpen, onClose, currentUser }) {
                 );
               })}
             </div>
-          </div>
+          </div> : null}
         </nav>
       </aside>
     </>
@@ -159,7 +159,7 @@ function TopNav({ onMenuClick }) {
 
         <div className="flex items-center gap-2">
           <span className="rounded-md bg-factory-safety px-2 py-1 text-[11px] font-bold tracking-wide text-factory-ink">
-            DEMO
+            LIVE
           </span>
           <div className="hidden text-right md:block">
             <div className="text-xs font-semibold text-factory-ink dark:text-white">{currentUser.name}</div>

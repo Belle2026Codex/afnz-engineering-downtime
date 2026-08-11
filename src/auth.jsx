@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-
-const CURRENT_USER_KEY = 'afnz-current-user-v1';
+import { useSharedData } from './sharedData.jsx';
 
 export const engineeringDashboardRoles = [
   'CEO',
@@ -8,24 +7,13 @@ export const engineeringDashboardRoles = [
   'System Administrator'
 ];
 
-const defaultUser = {
-  name: 'AFNZ System Administrator',
-  role: 'System Administrator'
-};
-
-function readCurrentUser() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(CURRENT_USER_KEY));
-    return stored?.name && stored?.role ? stored : defaultUser;
-  } catch {
-    return defaultUser;
-  }
-}
+const defaultUser = { name: '', email: '', role: '' };
 
 const AuthContext = createContext({ currentUser: defaultUser });
 
 export function AuthProvider({ children }) {
-  const value = useMemo(() => ({ currentUser: readCurrentUser() }), []);
+  const { currentUser } = useSharedData();
+  const value = useMemo(() => ({ currentUser: currentUser || defaultUser }), [currentUser]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -32,9 +32,9 @@ export const mainRoutes = [
 ];
 
 export const adminRoutes = [
-  { path: '/users', label: 'Users', element: <Users /> },
-  { path: '/departments', label: 'Departments', element: <Departments /> },
-  { path: '/settings', label: 'Settings', element: <Settings /> }
+  { path: '/users', label: 'Users', element: <Users />, permission: 'system-administrator' },
+  { path: '/departments', label: 'Departments', element: <Departments />, permission: 'system-administrator' },
+  { path: '/settings', label: 'Settings', element: <Settings />, permission: 'system-administrator' }
 ];
 
 export const routes = [...mainRoutes, ...adminRoutes];

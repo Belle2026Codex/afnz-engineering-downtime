@@ -12,6 +12,9 @@ function ProtectedRoute({ route }) {
   if (route.permission === 'engineering-performance' && !canViewEngineeringPerformance(currentUser)) {
     return <AccessDenied attemptedPath={location.pathname} />;
   }
+  if (route.permission === 'system-administrator' && currentUser.role !== 'System Administrator') {
+    return <AccessDenied attemptedPath={location.pathname} />;
+  }
 
   return route.element;
 }
