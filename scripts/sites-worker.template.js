@@ -8,15 +8,14 @@ const json = (value, status = 200, extra = {}) => new Response(JSON.stringify(va
 const now = () => new Date().toISOString();
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 const fullName = (request) => {
-  const encoded = request.headers.get('oai-authenticated-user-name');
+  const encoded = request.headers.get('oai-authenticated-user-full-name') || request.headers.get('oai-authenticated-user-name');
   if (!encoded) return request.headers.get('oai-authenticated-user-email') || 'Authenticated User';
   try { return decodeURIComponent(encoded); } catch { return encoded; }
 };
-const identity = (request) => ({
-  id: request.headers.get('oai-authenticated-user-id'),
-  email: (request.headers.get('oai-authenticated-user-email') || '').toLowerCase(),
-  name: fullName(request)
-});
+const identity = (request) => {
+  const email = (request.headers.get('oai-authenticated-user-email') || '').toLowerCase();
+  return { id: request.headers.get('oai-authenticated-user-id') || email, email, name: fullName(request) };
+};
 
 async function schema(db) {
   const statements = [
