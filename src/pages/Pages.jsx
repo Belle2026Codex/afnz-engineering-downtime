@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 
 const storageKeys = {
-  downtimeRecords: 'afnz-downtime-records-fresh-demo-v1',
+  downtimeRecords: 'afnz-downtime-records-v1',
   machineMaster: 'afnz-machine-master-v2',
   equipmentMaster: 'afnz-equipment-master-v1',
   employeeMaster: 'afnz-employee-master-v1',
@@ -123,11 +123,11 @@ const activeWorkflowStatuses = [
   'RCA In Progress',
   'RCA',
 ];
-const demoUsers = {
-  operator: { name: 'Operator Demo', role: 'Operator' },
-  supervisor: { name: 'Production Supervisor', role: 'Supervisor' },
-  engineer: { name: 'Reliability Engineering', role: 'Engineering' },
-  administrator: { name: 'AFNZ Administrator', role: 'Administrator' }
+const workflowUsers = {
+  operator: { name: 'Current Operator', role: 'Operator' },
+  supervisor: { name: 'Assigned Supervisor', role: 'Supervisor' },
+  engineer: { name: 'Assigned Engineer', role: 'Engineering' },
+  administrator: { name: 'System Administrator', role: 'System Administrator' }
 };
 
 function getReferenceYear(dateValue) {
@@ -200,8 +200,8 @@ function createAuditEntry(action, details = {}) {
   return {
     id: `audit-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     action,
-    editedBy: details.editedBy || demoUsers.operator.name,
-    userRole: details.userRole || demoUsers.operator.role,
+    editedBy: details.editedBy || workflowUsers.operator.name,
+    userRole: details.userRole || workflowUsers.operator.role,
     dateTime: details.dateTime || new Date().toLocaleString(),
     field: details.field || '',
     previousValue: details.previousValue ?? '',
@@ -236,7 +236,7 @@ function normalizeApplicationRecord(record) {
     validationFlags: [],
     changeHistory: record.changeHistory || [
       createAuditEntry('Record creation', {
-        editedBy: record.reporterName || demoUsers.operator.name,
+        editedBy: record.reporterName || workflowUsers.operator.name,
         userRole: 'Operator',
         dateTime: record.submittedAt || new Date().toLocaleString(),
         notes: `Record created with status ${workflowStatus || 'Draft'}.`
@@ -279,7 +279,7 @@ function sortWorkQueueEvents(events, sortMode) {
   });
 }
 
-function canEditDowntimeRecord(record, user = demoUsers.operator) {
+function canEditDowntimeRecord(record, user = workflowUsers.operator) {
   if (record.source === 'Historical Record' || record.workflowStatus === 'Historical Record') {
     return user.role === 'System Administrator';
   }
@@ -368,7 +368,7 @@ function createMachineProfile(machine) {
 
 const machineProfiles = initialMachineMaster.map(createMachineProfile);
 
-const engineeringDemo = {
+const engineeringDefaults = {
   investigator: 'Engineering review pending',
   mechanicalFindings: 'Read-only until Engineering completes inspection.',
   electricalFindings: 'Read-only until Engineering completes inspection.',
@@ -1473,7 +1473,7 @@ export function Dashboard() {
         <div className="grid gap-3 lg:grid-cols-[360px_1fr]">
           <input className={inputClass} value={globalSearch} onChange={(event) => setGlobalSearch(event.target.value)} placeholder="Search reference, machine, department, product, batch, reporter, engineer, symptoms, RCA, FMEA, corrective actions" />
           <div className="rounded-md bg-factory-panel p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            Searches downtime records created in this demonstration environment.
+            Searches downtime records stored in the shared AFNZ production system.
           </div>
         </div>
         {searchRows.length ? (
@@ -1495,7 +1495,7 @@ export function Dashboard() {
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-factory-teal dark:text-cyan-300">Live Operations</p>
             <h2 className="mt-2 text-xl font-semibold text-factory-ink dark:text-white">Executive downtime performance</h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Dashboard metrics are calculated from downtime records created in this demonstration environment.
+              Dashboard metrics are calculated from shared AFNZ downtime records.
             </p>
           </div>
           <div className="rounded-md bg-factory-panel p-4 dark:bg-slate-800">
@@ -1740,12 +1740,12 @@ export function RecordDowntime() {
       submittedAt: new Date().toLocaleString(),
       changeHistory: [
         createAuditEntry('Created Downtime', {
-          editedBy: form.reporterName || demoUsers.operator.name,
+          editedBy: form.reporterName || workflowUsers.operator.name,
           userRole: 'Operator',
           notes: 'Created downtime record.'
         }),
         createAuditEntry(status === 'Draft' ? 'Saved Draft' : 'Submitted for Approval', {
-          editedBy: form.reporterName || demoUsers.operator.name,
+          editedBy: form.reporterName || workflowUsers.operator.name,
           userRole: 'Operator',
           field: 'workflowStatus',
           previousValue: '',
@@ -1795,7 +1795,7 @@ export function RecordDowntime() {
       changeHistory: [
         ...(record.changeHistory || []),
         createAuditEntry('AI analysis generation', {
-          editedBy: demoUsers.engineer.name,
+          editedBy: workflowUsers.engineer.name,
           userRole: 'System',
           notes: `AI preliminary analysis stored against ${latestSubmitted.downtimeReference}.`
         })
@@ -1969,22 +1969,22 @@ export function RecordDowntime() {
             <Panel title="Engineering Investigation" icon={Wrench} action={<span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">Read-only for operators</span>}>
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {[
-                  ['Assigned Engineering investigator', engineeringDemo.investigator],
-                  ['Mechanical findings', engineeringDemo.mechanicalFindings],
-                  ['Electrical findings', engineeringDemo.electricalFindings],
-                  ['Controls findings', engineeringDemo.controlsFindings],
-                  ['Inspection performed', engineeringDemo.inspectionPerformed],
-                  ['Parts replaced', engineeringDemo.partsReplaced],
-                  ['Adjustment performed', engineeringDemo.adjustmentPerformed],
-                  ['Temporary repair', engineeringDemo.temporaryRepair],
-                  ['Confirmed direct cause', engineeringDemo.confirmedDirectCause],
-                  ['Contributing causes', engineeringDemo.contributingCauses],
-                  ['Permanent corrective action', engineeringDemo.permanentCorrectiveAction],
-                  ['Preventive action', engineeringDemo.preventiveAction],
-                  ['Investigation completion date', engineeringDemo.completionDate || 'Pending'],
-                  ['Attachments', engineeringDemo.attachments],
-                  ['RCA required', engineeringDemo.rcaRequired],
-                  ['Engineering approval', engineeringDemo.approval]
+                  ['Assigned Engineering investigator', engineeringDefaults.investigator],
+                  ['Mechanical findings', engineeringDefaults.mechanicalFindings],
+                  ['Electrical findings', engineeringDefaults.electricalFindings],
+                  ['Controls findings', engineeringDefaults.controlsFindings],
+                  ['Inspection performed', engineeringDefaults.inspectionPerformed],
+                  ['Parts replaced', engineeringDefaults.partsReplaced],
+                  ['Adjustment performed', engineeringDefaults.adjustmentPerformed],
+                  ['Temporary repair', engineeringDefaults.temporaryRepair],
+                  ['Confirmed direct cause', engineeringDefaults.confirmedDirectCause],
+                  ['Contributing causes', engineeringDefaults.contributingCauses],
+                  ['Permanent corrective action', engineeringDefaults.permanentCorrectiveAction],
+                  ['Preventive action', engineeringDefaults.preventiveAction],
+                  ['Investigation completion date', engineeringDefaults.completionDate || 'Pending'],
+                  ['Attachments', engineeringDefaults.attachments],
+                  ['RCA required', engineeringDefaults.rcaRequired],
+                  ['Engineering approval', engineeringDefaults.approval]
                 ].map(([label, value]) => (
                   <FormField key={label} label={label}>
                     <input className={`${inputClass} cursor-not-allowed bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400`} value={value} readOnly disabled />
@@ -2044,7 +2044,7 @@ export function RecordDowntime() {
           AI-generated analysis is preliminary and must not be treated as a confirmed root cause. Final findings must be reviewed and approved by Engineering or the responsible department.
         </div>
         {!aiAnalysis ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400">Submit the downtime event, then generate AI analysis from the reported facts in this demo environment.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Submit the downtime event, then generate AI analysis from the reported facts stored with this case.</p>
         ) : (
           <div className="grid gap-4 xl:grid-cols-2">
             <div className="rounded-md bg-factory-panel p-4 dark:bg-slate-800">
@@ -2386,7 +2386,7 @@ function DowntimeEditPanel({ record, onRecordUpdate }) {
     batchNumber: record.batchNumber || '',
     whatHappened: record.whatHappened || record.description || '',
     note: '',
-    updatedBy: record.reporter || record.reporterName || demoUsers.operator.name,
+    updatedBy: record.reporter || record.reporterName || workflowUsers.operator.name,
     userRole: 'Operator'
   });
 
@@ -2734,14 +2734,14 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
       changeHistory: [
         ...(record.changeHistory || []),
         ...(categoriesChanged ? [createAuditEntry('Engineering changed responsibility category', {
-          editedBy: record.assignedInvestigator || demoUsers.engineer.name,
+          editedBy: record.assignedInvestigator || workflowUsers.engineer.name,
           userRole: 'Engineering',
           field: 'Responsibility Category',
           previousValue: previousCategories.join(', '),
           newValue: form.responsibilityCategories.join(', ')
         })] : []),
         createAuditEntry(rcaRequired === 'Yes' ? 'RCA created from Engineering decision' : closeWithoutRca ? 'Investigation closed without RCA' : 'Engineering investigation updated', {
-          editedBy: record.assignedInvestigator || demoUsers.engineer.name,
+          editedBy: record.assignedInvestigator || workflowUsers.engineer.name,
           userRole: 'Engineering',
           field: 'workflowStatus',
           previousValue: record.workflowStatus,
@@ -2761,7 +2761,7 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
       <DetailGrid rows={[
         ['Investigation No.', record.investigationReference],
         ['Downtime Reference', record.downtimeReference],
-        ['Assigned Engineer', record.assignedInvestigator || engineeringDemo.investigator],
+        ['Assigned Engineer', record.assignedInvestigator || engineeringDefaults.investigator],
         ['Machine / Department', `${record.machine} / ${record.department}`]
       ]} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -2831,7 +2831,7 @@ function RcaWorkspace({ record, onRecordUpdate }) {
       workflowStatus: closeCase ? 'Closed' : 'RCA In Progress',
       correctiveActionOpen: !closeCase && form.correctiveStatus !== 'Completed',
       changeHistory: [...(record.changeHistory || []), createAuditEntry(closeCase ? 'Case closed after RCA' : 'RCA workspace updated', {
-        editedBy: record.assignedInvestigator || demoUsers.engineer.name,
+        editedBy: record.assignedInvestigator || workflowUsers.engineer.name,
         userRole: 'Engineering',
         field: 'workflowStatus',
         previousValue: record.workflowStatus,
@@ -2999,7 +2999,7 @@ function RcaImprovementWorkspace({ record, onRecordUpdate }) {
       workflowStatus: closeRca ? 'Closed' : 'RCA In Progress',
       correctiveActionOpen: !closeRca && form.preventiveActions.some((item) => !['Completed', 'Verified'].includes(item.status)),
       changeHistory: [...(record.changeHistory || []), createAuditEntry(closeRca ? 'RCA closed' : 'RCA improvement plan updated', {
-        editedBy: record.assignedInvestigator || demoUsers.engineer.name,
+        editedBy: record.assignedInvestigator || workflowUsers.engineer.name,
         userRole: 'Engineering',
         field: 'workflowStatus',
         previousValue: record.workflowStatus,
@@ -3019,7 +3019,7 @@ function RcaImprovementWorkspace({ record, onRecordUpdate }) {
         ['Linked Downtime Number', record.downtimeReference],
         ['Linked Investigation', record.investigationReference],
         ['Status', normalizeWorkflowStatus(record.workflowStatus)],
-        ['Assigned Engineer', record.assignedInvestigator || engineeringDemo.investigator]
+        ['Assigned Engineer', record.assignedInvestigator || engineeringDefaults.investigator]
       ]} /></Panel>
 
       <Panel title="2. Root Cause Analysis" icon={ListChecks}><div className="grid gap-4 lg:grid-cols-2">
@@ -3209,7 +3209,7 @@ export function DowntimeCase() {
                 ['Parent Equipment', record.parentEquipment || record.machine],
                 ['Child Equipment', record.childEquipment || 'Not specified'],
                 ['Reporter', record.reporter || record.reporterName],
-                ['Assigned Supervisor', record.assignedSupervisor || demoUsers.supervisor.name],
+                ['Assigned Supervisor', record.assignedSupervisor || workflowUsers.supervisor.name],
                 ['Assigned Engineering', record.assignedInvestigator],
                 ['Source', record.source],
                 ['Operator Permission', editableOperatorStatuses.includes(normalizeWorkflowStatus(record.workflowStatus)) ? 'Operator can edit' : 'View only'],
@@ -3284,7 +3284,7 @@ export function DowntimeCase() {
           {activeTab === 'Attachments' ? (
             <DetailGrid rows={[
               ['Operator Attachments', record.attachments?.length ? record.attachments : 'No attachments recorded'],
-              ['Engineering Attachments', record.engineeringAttachments || engineeringDemo.attachments],
+              ['Engineering Attachments', record.engineeringAttachments || engineeringDefaults.attachments],
               ['Historical Source Sheet', record.sourceSheet]
             ]} />
           ) : null}
@@ -3364,7 +3364,7 @@ export function RootCauseAnalysis() {
                       <td className="py-3 pr-3">{event.findings ? 'Findings Recorded' : 'Investigation Open'}</td>
                       <td className="py-3 pr-3">{rcaRequired}</td>
                       <td className="py-3 pr-3">{event.rcaRequired === 'Yes' ? event.rcaReference : 'Not created'}</td>
-                      <td className="py-3 pr-3">{event.assignedInvestigator || engineeringDemo.investigator}</td>
+                      <td className="py-3 pr-3">{event.assignedInvestigator || engineeringDefaults.investigator}</td>
                       <td className="py-3 pr-3"><span className="rounded-md bg-factory-panel px-2 py-1 text-xs font-semibold dark:bg-slate-800">{status}</span></td>
                     </tr>
                   );

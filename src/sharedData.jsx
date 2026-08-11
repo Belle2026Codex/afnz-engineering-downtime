@@ -18,7 +18,7 @@ const defaults = {
 let snapshot = { ...defaults, users: [], currentUser: null };
 
 const keyMap = {
-  'afnz-downtime-records-fresh-demo-v1': 'downtimeRecords',
+  'afnz-downtime-records-v1': 'downtimeRecords',
   'afnz-machine-master-v2': 'machineMaster',
   'afnz-equipment-master-v1': 'equipmentMaster',
   'afnz-employee-master-v1': 'employeeMaster',
