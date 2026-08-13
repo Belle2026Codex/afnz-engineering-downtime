@@ -73,7 +73,7 @@ async function auditFor(db, reference) {
 async function hydrateRecord(db, row) {
   const record = parse(row.data_json, {});
   const attachments = (await db.prepare(`SELECT id,file_name AS name,content_type AS type,uploaded_at AS uploadedAt FROM attachments WHERE downtime_reference=? ORDER BY uploaded_at`).bind(row.reference).all()).results;
-  return { ...record, downtimeReference: row.reference, workflowStatus: row.status, version: row.version, createdBy: row.created_by_email, createdAt: row.created_at, lastUpdatedBy: row.updated_by_email, lastUpdatedAt: row.updated_at, attachments, changeHistory: await auditFor(db, row.reference) };
+  return { ...record, downtimeReference: row.reference, workflowStatus: row.status, version: row.version, createdBy: record.createdBy || row.created_by_email, createdAt: row.created_at, lastUpdatedBy: record.lastUpdatedBy || row.updated_by_email, lastUpdatedAt: row.updated_at, attachments, changeHistory: await auditFor(db, row.reference) };
 }
 
 function mayCreate(user) { return ['Operator', 'Supervisor', 'Engineering Manager', 'System Administrator'].includes(user.role); }
@@ -218,6 +218,15 @@ export default {
     const apiRequest = url.pathname.startsWith('/api/');
     if (!env.DB) return apiRequest ? json({ error: 'Shared database binding is unavailable.' }, 503) : new Response('Shared database binding is unavailable.', { status: 503 });
     await schema(env.DB);
+    if (env.PURGE_VALIDATION_RECORDS === '1') {
+      const { results } = await env.DB.prepare(`SELECT reference FROM downtime_records WHERE data_json LIKE '%PUBLIC ACCESS VALIDATION RECORD%'`).all();
+      for (const row of results) {
+        await env.DB.prepare(`DELETE FROM attachments WHERE downtime_reference=?`).bind(row.reference).run();
+        await env.DB.prepare(`DELETE FROM comments WHERE downtime_reference=?`).bind(row.reference).run();
+        await env.DB.prepare(`DELETE FROM audit_events WHERE downtime_reference=?`).bind(row.reference).run();
+        await env.DB.prepare(`DELETE FROM downtime_records WHERE reference=?`).bind(row.reference).run();
+      }
+    }
     const user = await userFor(request, env);
     if (apiRequest) return apiHandler(request, env, user, url);
     const asset = assets[url.pathname];
