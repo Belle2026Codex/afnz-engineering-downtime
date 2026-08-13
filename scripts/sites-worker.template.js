@@ -102,8 +102,9 @@ async function apiHandler(request, env, user, url) {
     const state = Object.fromEntries(stateRows.map((row) => [row.key, parse(row.value_json, [])]));
     const users = user.role === 'System Administrator' ? (await env.DB.prepare(`SELECT user_id AS id,email,display_name AS name,role,active FROM app_users ORDER BY display_name`).all()).results.map((item) => ({ ...item, active: Boolean(item.active) })) : [];
     const dailyOperatingHours = (await env.DB.prepare(`SELECT operation_date AS date,department,hours,note,updated_by AS updatedBy,updated_at AS updatedAt FROM operating_hours ORDER BY operation_date DESC,department`).all()).results;
+    const dailyOperatingHoursHistory = ['Supervisor', 'Engineering Manager', 'System Administrator'].includes(user.role) ? (await env.DB.prepare(`SELECT operation_date AS date,department,previous_hours AS previousHours,new_hours AS newHours,changed_by AS changedBy,changed_at AS changedAt,reason FROM operating_hours_audit ORDER BY changed_at DESC`).all()).results : [];
     const deletedRecords = user.role === 'System Administrator' ? records.filter((record) => record.deletedAt) : [];
-    return json({ ...state, downtimeRecords: records.filter((record) => !record.deletedAt), deletedRecords, dailyOperatingHours, users, currentUser: user });
+    return json({ ...state, downtimeRecords: records.filter((record) => !record.deletedAt), deletedRecords, dailyOperatingHours, dailyOperatingHoursHistory, users, currentUser: user });
   }
 
   if (url.pathname === '/api/operating-hours' && request.method === 'PUT') {

@@ -14,6 +14,7 @@ const defaults = {
   responsibilityCategories: [],
   shiftOptions: []
   ,dailyOperatingHours: [],
+  dailyOperatingHoursHistory: [],
   deletedRecords: []
 };
 
