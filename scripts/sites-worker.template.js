@@ -39,7 +39,9 @@ async function schema(db) {
 
 async function userFor(request, env) {
   const who = identity(request);
-  if (!who.id || !who.email) return null;
+  if (!who.id || !who.email) {
+    return { id: 'anonymous-operator', email: '', name: 'Plant Operator', role: 'Operator', active: true, anonymous: true };
+  }
   let row = await env.DB.prepare(`SELECT * FROM app_users WHERE user_id=? OR email=?`).bind(who.id, who.email).first();
   const bootstrap = String(env.BOOTSTRAP_ADMIN_EMAILS || '').toLowerCase().split(',').map((item) => item.trim()).filter(Boolean);
   if (!row && bootstrap.includes(who.email)) {
@@ -47,15 +49,8 @@ async function userFor(request, env) {
     await env.DB.prepare(`INSERT INTO app_users(user_id,email,display_name,role,active,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`).bind(who.id, who.email, who.name, 'System Administrator', timestamp, timestamp).run();
     row = await env.DB.prepare(`SELECT * FROM app_users WHERE user_id=?`).bind(who.id).first();
   }
-  if (!row || !row.active) return { forbidden: true, ...who };
+  if (!row || !row.active) return { id: 'anonymous-operator', email: '', name: 'Plant Operator', role: 'Operator', active: true, anonymous: true };
   return { id: row.user_id, email: row.email, name: row.display_name, role: row.role, active: Boolean(row.active) };
-}
-
-function authFailure(request, apiRequest, forbidden = false) {
-  if (apiRequest) return json({ error: forbidden ? 'Your account is not authorized.' : 'Sign-in required.' }, forbidden ? 403 : 401);
-  if (forbidden) return new Response('Access denied', { status: 403 });
-  const url = new URL(request.url);
-  return Response.redirect(`${url.origin}/signin-with-chatgpt?return_to=${encodeURIComponent(url.pathname + url.search)}`, 302);
 }
 
 async function nextReference(db, kind, dateValue) {
@@ -84,6 +79,7 @@ async function hydrateRecord(db, row) {
 function mayCreate(user) { return ['Operator', 'Supervisor', 'Engineering Manager', 'System Administrator'].includes(user.role); }
 function mayEdit(user, row, record) {
   if (String(row.status).startsWith('Closed')) return false;
+  if (user.anonymous) return earlyStatuses.includes(row.status);
   if (earlyStatuses.includes(row.status)) return user.role === 'System Administrator' || user.role === 'Supervisor' || (user.role === 'Operator' && (row.created_by_id === user.id || record.reporterName === user.name));
   if (engineeringStatuses.includes(row.status)) return ['Engineering', 'Engineering Manager', 'System Administrator'].includes(user.role);
   return false;
@@ -111,11 +107,14 @@ async function apiHandler(request, env, user, url) {
     const incoming = await request.json();
     const reference = await nextReference(env.DB, 'DT', incoming.startDateTime || incoming.downtimeDate);
     const timestamp = now();
-    const record = { ...incoming, downtimeReference: reference, workflowStatus: incoming.workflowStatus || 'Draft', createdBy: user.email, createdAt: timestamp, lastUpdatedBy: user.email, lastUpdatedAt: timestamp };
+    const actor = user.anonymous
+      ? { ...user, id: `employee:${String(incoming.reporterName || 'unassigned').toLowerCase()}`, name: incoming.reporterName || 'Unassigned Operator' }
+      : user;
+    const record = { ...incoming, downtimeReference: reference, workflowStatus: incoming.workflowStatus || 'Draft', createdBy: actor.name, createdAt: timestamp, lastUpdatedBy: actor.name, lastUpdatedAt: timestamp };
     delete record.changeHistory;
     await env.DB.prepare(`INSERT INTO downtime_records(reference,status,department,machine,data_json,version,created_by_id,created_by_email,created_at,updated_by_id,updated_by_email,updated_at) VALUES(?,?,?,?,?,1,?,?,?,?,?,?)`)
-      .bind(reference, record.workflowStatus, record.department || '', record.machine || record.parentEquipment || '', JSON.stringify(record), user.id, user.email, timestamp, user.id, user.email, timestamp).run();
-    await audit(env.DB, reference, user, 'Created Downtime', '', '', record.workflowStatus, record.auditNote || '');
+      .bind(reference, record.workflowStatus, record.department || '', record.machine || record.parentEquipment || '', JSON.stringify(record), actor.id, actor.email, timestamp, actor.id, actor.email, timestamp).run();
+    await audit(env.DB, reference, actor, 'Created Downtime', '', '', record.workflowStatus, record.auditNote || '');
     return json({ record: await hydrateRecord(env.DB, await env.DB.prepare(`SELECT * FROM downtime_records WHERE reference=?`).bind(reference).first()) }, 201);
   }
 
@@ -220,8 +219,6 @@ export default {
     if (!env.DB) return apiRequest ? json({ error: 'Shared database binding is unavailable.' }, 503) : new Response('Shared database binding is unavailable.', { status: 503 });
     await schema(env.DB);
     const user = await userFor(request, env);
-    if (!user) return authFailure(request, apiRequest, false);
-    if (user.forbidden) return authFailure(request, apiRequest, true);
     if (apiRequest) return apiHandler(request, env, user, url);
     const asset = assets[url.pathname];
     if (asset) return new Response(asset.body, { headers: { 'content-type': asset.type, 'cache-control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' } });

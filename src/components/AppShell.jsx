@@ -162,8 +162,8 @@ function TopNav({ onMenuClick }) {
             LIVE
           </span>
           <div className="hidden text-right md:block">
-            <div className="text-xs font-semibold text-factory-ink dark:text-white">{currentUser.name}</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{currentUser.role}</div>
+            <div className="text-xs font-semibold text-factory-ink dark:text-white">{currentUser.anonymous ? 'Plant Access' : currentUser.name}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">{currentUser.anonymous ? 'Operator reporting' : currentUser.role}</div>
           </div>
           <button
             className="rounded-md border border-factory-line p-2 text-factory-steel hover:bg-factory-panel dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"

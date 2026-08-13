@@ -7,7 +7,7 @@ export const engineeringDashboardRoles = [
   'System Administrator'
 ];
 
-const defaultUser = { name: '', email: '', role: '' };
+const defaultUser = { name: 'Plant Operator', email: '', role: 'Operator', anonymous: true };
 
 const AuthContext = createContext({ currentUser: defaultUser });
 
