@@ -21,8 +21,8 @@ const seeds = {
 };
 const workerTemplate = await readFile('scripts/sites-worker.template.js', 'utf8');
 const workerSource = workerTemplate
-  .replace('__STATIC_ASSETS__', JSON.stringify(assets))
-  .replace('__MASTER_SEEDS__', JSON.stringify(seeds));
+  .replace('__STATIC_ASSETS__', () => JSON.stringify(assets))
+  .replace('__MASTER_SEEDS__', () => JSON.stringify(seeds));
 
 await mkdir('dist/server', { recursive: true });
 await writeFile('dist/server/index.js', workerSource, 'utf8');
