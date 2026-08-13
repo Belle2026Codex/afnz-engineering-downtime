@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { initialMachineMaster } from '../data/machineMaster.js';
 import { initialEquipmentMaster } from '../data/equipmentMaster.js';
 import { initialEmployeeMaster } from '../data/employeeMaster.js';
-import { createSharedDowntime, downloadAdminExport, readSharedArray, saveApplicationUser, saveSharedCollection, updateSharedDowntime, uploadSharedAttachments, useSharedData } from '../sharedData.jsx';
+import { createSharedDowntime, downloadAdminExport, readSharedArray, saveApplicationUser, saveDailyOperatingHours, saveSharedCollection, softDeleteSharedDowntime, updateSharedDowntime, uploadSharedAttachments, useSharedData } from '../sharedData.jsx';
 import { useAuth } from '../auth.jsx';
 import {
   Activity,
@@ -41,7 +41,8 @@ const storageKeys = {
   authorizedApprovers: 'afnz-engineering-closure-approvers-v1',
   productionImpacts: 'afnz-production-impact-options-v1',
   responsibilityCategories: 'afnz-responsibility-categories-v1',
-  shiftOptions: 'afnz-shift-options-v1'
+  shiftOptions: 'afnz-shift-options-v1',
+  dailyOperatingHours: 'afnz-daily-operating-hours-v1'
 };
 
 const departmentOptions = ['Production', 'Packing', 'Treats', 'Meats'];
@@ -1173,7 +1174,6 @@ function validateDirectDowntime(form, downtimeMinutes) {
   if (!form.parentEquipment) errors.parentEquipment = 'Parent Equipment is required.';
   if (form.parentEquipment === 'Other / Equipment Not Listed' && !form.manualParentEquipment.trim()) errors.manualParentEquipment = 'Enter the Parent Equipment name.';
   if (form.childEquipment === 'Other / Component Not Listed' && !form.manualChildEquipment.trim()) errors.manualChildEquipment = 'Enter the Child Equipment or component name.';
-  if (!form.productSku.trim()) errors.productSku = 'Product / SKU is required.';
   if (!form.plannedType) errors.plannedType = 'Planned or Unplanned is required.';
   if (form.shift === 'Other / Custom Shift' && (!form.customShiftStart || !form.customShiftEnd)) errors.shift = 'Enter the custom shift start and end times.';
   if (!form.initialResponsibilityCategory.length) errors.initialResponsibilityCategory = 'Select at least one initial responsibility category.';
@@ -1269,61 +1269,81 @@ function AvailabilityLineChart({ data, title, filterParams }) {
 }
 
 export function MachineAvailability() {
-  const allEvents = importedHistoricalEvents.length ? importedHistoricalEvents : getCombinedWorkQueueEvents();
-  const years = [...new Set(allEvents.map(getDashboardDate).filter(Boolean).map((date) => date.getFullYear()))].sort((a, b) => b - a);
-  const [filters, setFilters] = useState({ department: 'All', machine: 'All', week: 'All', month: 'All', year: String(years[0] || new Date().getFullYear()) });
-  const availableMachines = getMachineMaster()
-    .filter((machine) => machine.status === 'Active' && (filters.department === 'All' || machine.department === filters.department))
-    .map((machine) => machine.name)
-    .sort((left, right) => left.localeCompare(right));
-  const filteredEvents = useMemo(() => allEvents.filter((event) => {
-    const date = getDashboardDate(event);
-    if (!date || (filters.department !== 'All' && event.department !== filters.department) || (filters.machine !== 'All' && (event.machine || 'Unassigned') !== filters.machine)) return false;
-    if (filters.year !== 'All' && String(date.getFullYear()) !== filters.year) return false;
-    if (filters.month !== 'All' && String(date.getMonth() + 1) !== filters.month) return false;
-    return filters.week === 'All' || getWeekLabel(date) === filters.week;
-  }), [allEvents, filters]);
-  const totalMinutes = sumMinutes(filteredEvents);
-  const plantAvailability = filteredEvents.length ? getAvailability(totalMinutes, getPeriodMinutes(filteredEvents)) : 0;
-  const weekly = buildAvailabilityTrend(filteredEvents, 'Weekly');
-  const monthly = buildAvailabilityTrend(filteredEvents, 'Monthly');
-  const ytd = buildAvailabilityTrend(filteredEvents.filter((event) => {
-    const date = getDashboardDate(event);
-    return filters.year === 'All' || (date && String(date.getFullYear()) === filters.year);
-  }), 'Monthly');
-  const linkParams = { department: filters.department === 'All' ? '' : filters.department, machine: filters.machine === 'All' ? '' : filters.machine };
-  const updateFilter = (field, value) => setFilters((current) => ({ ...current, [field]: value, ...(field === 'department' ? { machine: 'All' } : {}) }));
+  const { currentUser, dailyOperatingHours = [] } = useSharedData();
+  const allEvents = getCombinedWorkQueueEvents().filter((event) => !event.deletedAt);
+  const today = new Date().toISOString().slice(0, 10);
+  const [filters, setFilters] = useState({ department: 'All', parent: 'All', child: 'All', date: today, week: 'All', month: String(new Date().getMonth() + 1), year: String(new Date().getFullYear()) });
+  const [hoursDate, setHoursDate] = useState(today);
+  const [hourEntries, setHourEntries] = useState(departmentOptions.map((department) => ({ department, hours: 0, note: '' })));
+  const [changeReason, setChangeReason] = useState('');
+  const [hoursMessage, setHoursMessage] = useState('');
+  const mayEditHours = ['Supervisor', 'Engineering Manager', 'System Administrator'].includes(currentUser?.role);
+  const equipment = getEquipmentMaster().filter((item) => filters.department === 'All' || item.department === filters.department);
+  const parents = [...new Set(equipment.map((item) => item.parentEquipment).filter(Boolean))];
+  const children = [...new Set(equipment.filter((item) => filters.parent === 'All' || item.parentEquipment === filters.parent).map((item) => item.childEquipment).filter(Boolean))];
+  const selectedDepartments = filters.department === 'All' ? departmentOptions : [filters.department];
+  const selectedHours = dailyOperatingHours.filter((row) => selectedDepartments.includes(row.department) && String(row.date).startsWith(filters.year));
+  const matchesEquipment = (event) => (filters.parent === 'All' || (event.parentEquipment || event.machine) === filters.parent) && (filters.child === 'All' || event.childEquipment === filters.child);
+  const unplanned = allEvents.filter((event) => !isPlannedDowntime(event) && selectedDepartments.includes(event.department) && matchesEquipment(event));
+  const calculate = (from, to) => {
+    const rows = selectedHours.filter((row) => row.date >= from && row.date <= to);
+    const scheduledHours = rows.reduce((sum, row) => sum + Number(row.hours || 0), 0);
+    const records = unplanned.filter((event) => { const value = (event.downtimeDate || event.date || event.startDateTime || '').slice(0, 10); return value >= from && value <= to; });
+    const downtimeMinutes = sumMinutes(records);
+    return { scheduledHours, downtimeMinutes, availability: scheduledHours > 0 ? Math.max(0, ((scheduledHours - downtimeMinutes / 60) / scheduledHours) * 100) : null, records };
+  };
+  const year = Number(filters.year);
+  const month = Number(filters.month);
+  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+  const monthEnd = new Date(year, month, 0).toISOString().slice(0, 10);
+  const daily = Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => {
+    const date = `${year}-${String(month).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`;
+    return { label: String(index + 1), from: date, to: date, ...calculate(date, date) };
+  }).filter((item) => item.scheduledHours > 0 || item.records.length);
+  const weekly = Array.from({ length: Math.ceil(new Date(year, month, 0).getDate() / 7) }, (_, index) => { const firstDay = index * 7 + 1; const lastDay = Math.min(firstDay + 6, new Date(year, month, 0).getDate()); const from = `${year}-${String(month).padStart(2, '0')}-${String(firstDay).padStart(2, '0')}`; const to = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`; return { label: `W${index + 1}`, from, to, ...calculate(from, to) }; }).filter((item) => item.scheduledHours > 0 || item.records.length);
+  const monthly = Array.from({ length: 12 }, (_, index) => { const from = `${year}-${String(index + 1).padStart(2, '0')}-01`; const to = new Date(year, index + 1, 0).toISOString().slice(0, 10); return { label: new Date(year, index, 1).toLocaleString('en', { month: 'short' }), from, to, ...calculate(from, to) }; }).filter((item) => item.scheduledHours > 0 || item.records.length);
+  const ytd = calculate(`${year}-01-01`, filters.date || today);
+  const monthSummary = calculate(monthStart, monthEnd);
+  const loadHoursDate = (date) => { setHoursDate(date); setHourEntries(departmentOptions.map((department) => dailyOperatingHours.find((row) => row.date === date && row.department === department) || { department, hours: 0, note: '' })); setChangeReason(''); };
+  const copyPrevious = () => { const date = new Date(`${hoursDate}T00:00:00`); date.setDate(date.getDate() - 1); const previous = date.toISOString().slice(0, 10); setHourEntries(departmentOptions.map((department) => dailyOperatingHours.find((row) => row.date === previous && row.department === department) || { department, hours: 0, note: '' })); setHoursMessage(`Copied ${previous}. Review before saving.`); };
+  const saveHours = async () => { try { await saveDailyOperatingHours({ date: hoursDate, entries: hourEntries, reason: changeReason }); setHoursMessage('Daily operating hours saved. Weekly, monthly and YTD totals updated automatically.'); } catch (error) { setHoursMessage(error.message); } };
 
   return (
     <ShellPage title="Machine Availability" eyebrow="Department and plant availability intelligence">
       <Panel title="Availability Filters" icon={Search}>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <FormField label="Department"><select className={inputClass} value={filters.department} onChange={(event) => updateFilter('department', event.target.value)}><option>All</option>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></FormField>
-          <FormField label="Machine"><select className={inputClass} value={filters.machine} onChange={(event) => updateFilter('machine', event.target.value)}><option>All</option>{availableMachines.map((machine) => <option key={machine}>{machine}</option>)}</select></FormField>
-          <FormField label="Week"><select className={inputClass} value={filters.week} onChange={(event) => updateFilter('week', event.target.value)}><option>All</option>{Array.from({ length: 53 }, (_, index) => `W${String(index + 1).padStart(2, '0')}`).map((week) => <option key={week}>{week}</option>)}</select></FormField>
-          <FormField label="Month"><select className={inputClass} value={filters.month} onChange={(event) => updateFilter('month', event.target.value)}><option value="All">All</option>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2026, index, 1).toLocaleString('en-US', { month: 'long' })}</option>)}</select></FormField>
-          <FormField label="Year"><select className={inputClass} value={filters.year} onChange={(event) => updateFilter('year', event.target.value)}><option>All</option>{years.map((year) => <option key={year}>{year}</option>)}</select></FormField>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <FormField label="Department"><select className={inputClass} value={filters.department} onChange={(event) => setFilters((current) => ({ ...current, department: event.target.value, parent: 'All', child: 'All' }))}><option>All</option>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></FormField>
+          <FormField label="Parent Equipment"><select className={inputClass} value={filters.parent} onChange={(event) => setFilters((current) => ({ ...current, parent: event.target.value, child: 'All' }))}><option>All</option>{parents.map((name) => <option key={name}>{name}</option>)}</select></FormField>
+          <FormField label="Child Equipment"><select className={inputClass} value={filters.child} onChange={(event) => setFilters((current) => ({ ...current, child: event.target.value }))}><option>All</option>{children.map((name) => <option key={name}>{name}</option>)}</select></FormField>
+          <FormField label="Selected Date"><input type="date" className={inputClass} value={filters.date} onChange={(event) => setFilters((current) => ({ ...current, date: event.target.value }))} /></FormField>
+          <FormField label="Week"><select className={inputClass} value={filters.week} onChange={(event) => setFilters((current) => ({ ...current, week: event.target.value }))}><option>All</option>{Array.from({ length: 53 }, (_, index) => `W${String(index + 1).padStart(2, '0')}`).map((week) => <option key={week}>{week}</option>)}</select></FormField>
+          <FormField label="Month"><select className={inputClass} value={filters.month} onChange={(event) => setFilters((current) => ({ ...current, month: event.target.value }))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2026, index, 1).toLocaleString('en-US', { month: 'long' })}</option>)}</select></FormField>
+          <FormField label="Year"><input type="number" className={inputClass} value={filters.year} onChange={(event) => setFilters((current) => ({ ...current, year: event.target.value }))} /></FormField>
         </div>
       </Panel>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <ExecutiveKpiCard icon={Gauge} label="Consolidated Plant Availability" value={`${plantAvailability.toFixed(1)}%`} note={`${durationText(totalMinutes)} downtime`} tone="green" to={buildWorkQueueLink(linkParams)} />
-        {departmentOptions.map((department) => {
-          const events = filteredEvents.filter((event) => event.department === department);
-          const availability = events.length ? getAvailability(sumMinutes(events), Math.max(getPeriodMinutes(events), 7 * 24 * 60)) : 0;
-          return <ExecutiveKpiCard key={department} icon={Building2} label={department} value={`${availability.toFixed(1)}%`} note="Machine availability" to={buildWorkQueueLink({ ...linkParams, department })} />;
-        })}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatCard icon={Gauge} label="Monthly Availability" value={monthSummary.availability === null ? 'N/A' : `${monthSummary.availability.toFixed(2)}%`} note={monthSummary.availability === null ? 'No Scheduled Operation' : `${monthSummary.scheduledHours.toFixed(1)} scheduled hrs; ${monthSummary.downtimeMinutes} unplanned min`} tone="green" />
+        <StatCard icon={CalendarClock} label="YTD Availability" value={ytd.availability === null ? 'N/A' : `${ytd.availability.toFixed(2)}%`} note={ytd.availability === null ? 'No Scheduled Operation' : `${ytd.scheduledHours.toFixed(1)} scheduled hrs; ${ytd.downtimeMinutes} unplanned min`} tone="teal" />
+        <StatCard icon={Timer} label="Planned Downtime" value={durationText(sumMinutes(allEvents.filter((event) => isPlannedDowntime(event) && selectedDepartments.includes(event.department))))} note="Reported separately; does not reduce availability" tone="amber" />
       </div>
       <div className="grid gap-5 xl:grid-cols-2">
-        <Panel title="Weekly Availability Trend" icon={BarChart3}><AvailabilityLineChart data={weekly} title="Weekly Availability" filterParams={linkParams} /></Panel>
-        <Panel title="Monthly Availability Trend" icon={BarChart3}><AvailabilityLineChart data={monthly} title="Monthly Availability" filterParams={linkParams} /></Panel>
-        <Panel title="Year-to-Date Availability Trend" icon={CalendarClock}><AvailabilityLineChart data={ytd} title="YTD Availability" filterParams={linkParams} /></Panel>
-        <Panel title="Consolidated Plant Availability" icon={Factory}><AvailabilityLineChart data={monthly} title="All Departments" filterParams={linkParams} /></Panel>
+        <Panel title="Daily Machine Availability Trend" icon={BarChart3}><AvailabilityLineChart data={daily.filter((item) => item.availability !== null).map((item) => ({ ...item, value: item.availability }))} title="Daily Availability" filterParams={{ department: filters.department === 'All' ? '' : filters.department, plannedType: 'Unplanned' }} /></Panel>
+        <Panel title="Weekly Machine Availability Trend" icon={BarChart3}><AvailabilityLineChart data={weekly.filter((item) => item.availability !== null).map((item) => ({ ...item, value: item.availability }))} title="Weekly Availability" filterParams={{ department: filters.department === 'All' ? '' : filters.department, plannedType: 'Unplanned' }} /></Panel>
+        <Panel title="Monthly Machine Availability Trend" icon={BarChart3}><AvailabilityLineChart data={monthly.filter((item) => item.availability !== null).map((item) => ({ ...item, value: item.availability }))} title="Monthly Availability" filterParams={{ department: filters.department === 'All' ? '' : filters.department, plannedType: 'Unplanned' }} /></Panel>
       </div>
+      <Panel title="Availability Drill-down" icon={ListChecks}>{monthSummary.records.length ? <RankingTable columns={['Reference','Date','Department','Parent Equipment','Child Equipment','Duration','Status']} rows={monthSummary.records.map((record) => [<Link className="font-semibold text-factory-teal" to={`/work-queue/${record.downtimeReference}`}>{record.downtimeReference}</Link>, record.downtimeDate || record.date, record.department, record.parentEquipment || record.machine, record.childEquipment || 'Not specified', durationText(record.minutes || record.downtimeMinutes || 0), record.workflowStatus])} /> : <ChartEmpty />}</Panel>
+      {mayEditHours ? <Panel title="Daily Operating Hours" icon={CalendarClock}>
+        <div className="mb-4 flex flex-wrap items-end gap-3"><FormField label="Date"><input type="date" className={inputClass} value={hoursDate} onChange={(event) => loadHoursDate(event.target.value)} /></FormField><button type="button" className="rounded-md border px-4 py-2 text-sm font-semibold" onClick={copyPrevious}>Copy Previous Day</button></div>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Department</th><th className="p-2">Scheduled Operating Hours</th><th className="p-2">Note</th></tr></thead><tbody>{hourEntries.map((entry, index) => <tr key={entry.department} className="border-b"><td className="p-2 font-semibold">{entry.department}</td><td className="p-2"><input type="number" min="0" max="24" step="0.25" className={inputClass} value={entry.hours} onChange={(event) => setHourEntries((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, hours: event.target.value } : row))} /></td><td className="p-2"><input className={inputClass} value={entry.note || ''} onChange={(event) => setHourEntries((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, note: event.target.value } : row))} /></td></tr>)}</tbody></table></div>
+        <FormField label="Reason for Change" help="Required only when changing previously saved hours"><input className={inputClass} value={changeReason} onChange={(event) => setChangeReason(event.target.value)} /></FormField>
+        {hoursMessage ? <p className="my-3 text-sm text-slate-600 dark:text-slate-300">{hoursMessage}</p> : null}<button type="button" onClick={saveHours} className="rounded-md bg-factory-teal px-4 py-2.5 text-sm font-semibold text-white">Save Daily Operating Hours</button>
+      </Panel> : null}
     </ShellPage>
   );
 }
 
 export function Dashboard() {
+  const { dailyOperatingHours = [] } = useSharedData();
   const [globalSearch, setGlobalSearch] = useState('');
   const [dashboardFilter, setDashboardFilter] = useState({
     department: 'All',
@@ -1349,10 +1369,11 @@ export function Dashboard() {
   const totalDowntimeMinutes = sumMinutes(dashboardEvents);
   const plannedDowntimeMinutes = sumMinutes(dashboardEvents.filter(isPlannedDowntime));
   const unplannedDowntimeMinutes = Math.max(totalDowntimeMinutes - plannedDowntimeMinutes, 0);
-  const plannedOperatingMinutes = getPeriodMinutes(dashboardEvents);
-  const machineAvailability = dashboardEvents.length ? getAvailability(totalDowntimeMinutes, plannedOperatingMinutes) : 0;
+  const scheduledRows = dailyOperatingHours.filter((row) => (dashboardFilter.department === 'All' || row.department === dashboardFilter.department) && (!filteredRange.from || row.date >= filteredRange.from) && (!filteredRange.to || row.date <= filteredRange.to));
+  const plannedOperatingMinutes = scheduledRows.reduce((total, row) => total + Number(row.hours || 0) * 60, 0);
+  const machineAvailability = plannedOperatingMinutes ? getAvailability(unplannedDowntimeMinutes, plannedOperatingMinutes) : 0;
   const downtimePercent = plannedOperatingMinutes ? (totalDowntimeMinutes / plannedOperatingMinutes) * 100 : 0;
-  const actualProductionHours = dashboardEvents.length ? Math.max((plannedOperatingMinutes - totalDowntimeMinutes) / 60, 0) : 0;
+  const actualProductionHours = plannedOperatingMinutes ? Math.max((plannedOperatingMinutes - unplannedDowntimeMinutes) / 60, 0) : 0;
   const openDowntimes = filteredAllEvents.filter((event) => !isClosedStatus(event.workflowStatus) && event.workflowStatus !== 'Historical Record').length;
   const pendingSupervisor = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Submitted for Supervisor Approval').length;
   const engineeringQueue = filteredAllEvents.filter((event) => normalizeWorkflowStatus(event.workflowStatus) === 'Engineering Investigation').length;
@@ -1865,7 +1886,7 @@ export function RecordDowntime() {
               <FormField label="Downtime End Time" required={!form.ongoing} error={validationErrors.downtimeEndTime}><input type="time" className={`${inputClass} disabled:bg-slate-100`} value={form.downtimeEndTime} onChange={(event) => updateField('downtimeEndTime', event.target.value)} disabled={form.ongoing} /></FormField>
               <FormField label="Downtime Minutes" required error={validationErrors.duration}><input className={`${inputClass} bg-factory-panel font-semibold dark:bg-slate-800`} value={downtimeMinutes} readOnly /></FormField>
               <label className="flex items-center gap-3 rounded-md border border-factory-line bg-factory-panel px-3 py-3 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800"><input type="checkbox" checked={form.ongoing} onChange={(event) => updateField('ongoing', event.target.checked)} /> Ongoing downtime</label>
-              <FormField label="Product / SKU" required error={validationErrors.productSku}><input className={inputClass} value={form.productSku} onChange={(event) => updateField('productSku', event.target.value)} /></FormField>
+              <FormField label="Product / SKU" help="Optional"><input className={inputClass} value={form.productSku} onChange={(event) => updateField('productSku', event.target.value)} /></FormField>
               <FormField label="Batch Number"><input className={inputClass} value={form.batchNumber} onChange={(event) => updateField('batchNumber', event.target.value)} /></FormField>
               <FormField label="Planned or Unplanned" required error={validationErrors.plannedType}><select className={inputClass} value={form.plannedType} onChange={(event) => updateField('plannedType', event.target.value)}><option>Unplanned</option><option>Planned</option></select></FormField>
             </div>
@@ -2137,6 +2158,9 @@ export function RecordDowntime() {
 
 export function DowntimeHistory() {
   const navigate = useNavigate();
+  const { currentUser, deletedRecords = [] } = useSharedData();
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteMessage, setDeleteMessage] = useState('');
   const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState({
     search: searchParams.get('search') || '',
@@ -2154,7 +2178,8 @@ export function DowntimeHistory() {
   const repeatOnly = searchParams.get('repeat') === 'true';
   const correctiveOnly = searchParams.get('corrective') === 'true';
 
-  const workQueueEvents = getCombinedWorkQueueEvents();
+  const workQueueEvents = getCombinedWorkQueueEvents().filter((event) => !event.deletedAt);
+  const removeRecord = async (reference) => { if (!deleteReason.trim()) { setDeleteMessage('Deletion Reason is required.'); return; } try { await softDeleteSharedDowntime(reference, deleteReason); setDeleteReason(''); setDeleteMessage(`${reference} moved to the Deleted Records Audit Log.`); } catch (error) { setDeleteMessage(error.message); } };
   const machineOptions = Array.from(new Set(workQueueEvents.map((event) => event.machine))).sort();
 
   function setFilter(field, value) {
@@ -2305,6 +2330,7 @@ export function DowntimeHistory() {
                     <Link onClick={(clickEvent) => clickEvent.stopPropagation()} to={`/downtime-case/${event.downtimeReference}`} className="rounded-md border border-factory-line px-3 py-1.5 text-xs font-semibold text-factory-teal hover:bg-cyan-50 dark:border-slate-700 dark:text-cyan-300 dark:hover:bg-slate-800">
                       View Case
                     </Link>
+                    {currentUser?.role === 'System Administrator' ? <button type="button" onClick={(clickEvent) => { clickEvent.stopPropagation(); removeRecord(event.downtimeReference); }} className="ml-2 rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Delete</button> : null}
                   </td>
                 </tr>
               ))}
@@ -2312,6 +2338,12 @@ export function DowntimeHistory() {
           </table>
         </div>
       </Panel>
+
+      {currentUser?.role === 'System Administrator' ? <Panel title="Deleted Records Audit Log" icon={Trash2}>
+        <FormField label="Deletion Reason" required><input className={inputClass} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} placeholder="Enter before selecting Delete" /></FormField>
+        {deleteMessage ? <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">{deleteMessage}</p> : null}
+        {deletedRecords.length ? <RankingTable columns={['Downtime Reference','Department','Parent Equipment','Child Equipment','Reporter','Original Date','Deleted By','Deleted Date/Time','Deletion Reason']} rows={deletedRecords.map((record) => [record.downtimeReference,record.department,record.parentEquipment || record.machine,record.childEquipment || 'Not specified',record.reporterName || record.reporter,record.downtimeDate || record.date,record.deletedBy,record.deletedAt,record.deletionReason])} /> : <p className="text-sm text-slate-500">No deleted downtime records.</p>}
+      </Panel> : null}
 
     </ShellPage>
   );
@@ -2544,9 +2576,18 @@ function WorkflowStatusCards({ record }) {
   );
 }
 
-function AiAnalysisPanel({ record }) {
+function AiAnalysisPanel({ record, onRecordUpdate }) {
   const confidence = getAiConfidence(record);
   if (!record.aiAnalysis) {
+    const generate = async () => {
+      const form = { ...record, reporterName: record.reporterName || record.reporter || '', productSku: record.productSku || record.product || '', symptoms: Array.isArray(record.symptoms) ? record.symptoms : [], initialResponsibilityCategory: record.initialResponsibilityCategories || record.initialResponsibilityCategory || [], attachments: record.attachments || [], priority: record.priority || record.severity || '', plannedType: record.plannedType || 'Unplanned' };
+      const aiAnalysis = generateAiAnalysis(form, Number(record.downtimeMinutes || record.minutes || 0));
+      aiAnalysis.correctiveActionSuggestion = 'Restore safe operating condition, verify the repair, and monitor the next production run.';
+      aiAnalysis.preventiveActionSuggestion = 'Review the operating standard, inspection controls, and recurrence triggers with Engineering.';
+      aiAnalysis.preventiveMaintenanceSuggestion = 'Create or update a condition-based inspection task for the affected component.';
+      const updated = await updateStoredDowntimeRecord(record.downtimeReference, (current) => ({ ...current, aiAnalysis, aiStatus: 'Generated', auditNote: 'AI preliminary recommendation generated.' }));
+      onRecordUpdate?.(updated);
+    };
     return (
       <div className="space-y-4">
         <DetailGrid rows={[
@@ -2558,6 +2599,7 @@ function AiAnalysisPanel({ record }) {
         <p className="text-sm text-slate-500 dark:text-slate-400">
           No saved AI preliminary analysis has been generated for {record.downtimeReference}. AI results must stay attached to this downtime case reference.
         </p>
+        <button type="button" onClick={generate} className="rounded-md bg-factory-teal px-4 py-2 text-sm font-semibold text-white">Generate AI Preliminary Recommendation</button>
       </div>
     );
   }
@@ -2573,6 +2615,7 @@ function AiAnalysisPanel({ record }) {
           ['Most similar machine', record.aiAnalysis.mostSimilarMachine || confidence.mostSimilarMachine]
         ]} />
       </div>
+      <DetailGrid rows={[["Corrective action suggestion", record.aiAnalysis.correctiveActionSuggestion],["Preventive action suggestion", record.aiAnalysis.preventiveActionSuggestion],["Preventive maintenance suggestion", record.aiAnalysis.preventiveMaintenanceSuggestion],["RCA recommendation", record.aiAnalysis.rcaRecommendation]]} />
       <div className="rounded-md bg-factory-panel p-4 dark:bg-slate-800">
         <h3 className="font-semibold">Incident summary</h3>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{record.aiAnalysis.incidentSummary}</p>
@@ -2706,12 +2749,14 @@ function CaseClosurePanel({ record, onRecordUpdate }) {
 function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
   const activeResponsibilities = getActiveConfigOptions(storageKeys.responsibilityCategories, responsibilityOptions);
   const [form, setForm] = useState({
-    problemStatement: record.problemStatement || record.whatHappened || record.description || '',
+    assignedInvestigator: record.assignedInvestigator || '',
+    investigationStartDateTime: record.investigationStartDateTime || '',
     investigationNotes: record.investigationNotes || '',
-    evidence: record.evidence || '',
-    findings: record.findings || '',
-    preliminaryCause: record.preliminaryCause || '',
+    confirmedCause: record.confirmedCause || record.rootCause || '',
     rcaRequired: record.rcaRequired === 'Yes' ? 'Yes' : record.rcaRequired === 'No' ? 'No' : '',
+    engineeringClosureDateTime: record.engineeringClosureDateTime || '',
+    closedBy: record.closedBy || '',
+    closureReason: record.closureReason || '',
     attachmentNames: record.engineeringAttachments || [],
     responsibilityCategories: record.engineeringResponsibilityCategories || record.initialResponsibilityCategories || String(record.initialResponsibilityCategory || '').split(',').map((value) => value.trim()).filter(Boolean)
   });
@@ -2761,21 +2806,23 @@ function EngineeringInvestigationPanel({ record, onRecordUpdate }) {
       <DetailGrid rows={[
         ['Investigation No.', record.investigationReference],
         ['Downtime Reference', record.downtimeReference],
-        ['Assigned Engineer', record.assignedInvestigator || engineeringDefaults.investigator],
+        ['Assigned Engineer', form.assignedInvestigator || 'Unassigned'],
         ['Machine / Department', `${record.machine} / ${record.department}`]
       ]} />
       <div className="grid gap-4 lg:grid-cols-2">
-        <FormField label="Problem Statement"><textarea className={`${inputClass} min-h-28`} value={form.problemStatement} onChange={(event) => setForm((current) => ({ ...current, problemStatement: event.target.value }))} /></FormField>
-        <FormField label="Investigation Notes"><textarea className={`${inputClass} min-h-28`} value={form.investigationNotes} onChange={(event) => setForm((current) => ({ ...current, investigationNotes: event.target.value }))} /></FormField>
-        <FormField label="Evidence"><textarea className={`${inputClass} min-h-28`} value={form.evidence} onChange={(event) => setForm((current) => ({ ...current, evidence: event.target.value }))} placeholder="Inspection results, measurements, alarm logs, and supporting evidence" /></FormField>
-        <FormField label="Findings"><textarea className={`${inputClass} min-h-28`} value={form.findings} onChange={(event) => setForm((current) => ({ ...current, findings: event.target.value }))} /></FormField>
-        <FormField label="Preliminary Cause" span="lg:col-span-2"><textarea className={`${inputClass} min-h-24`} value={form.preliminaryCause} onChange={(event) => setForm((current) => ({ ...current, preliminaryCause: event.target.value }))} /></FormField>
+        <FormField label="Assigned Engineer"><select className={inputClass} value={form.assignedInvestigator} onChange={(event) => setForm((current) => ({ ...current, assignedInvestigator: event.target.value }))}><option value="">Select engineer</option>{getActiveEmployees().map((name) => <option key={name}>{name}</option>)}</select></FormField>
+        <FormField label="Investigation Start Date and Time"><input type="datetime-local" className={inputClass} value={form.investigationStartDateTime} onChange={(event) => setForm((current) => ({ ...current, investigationStartDateTime: event.target.value }))} /></FormField>
+        <FormField label="Investigation" span="lg:col-span-2"><textarea className={`${inputClass} min-h-48`} value={form.investigationNotes} onChange={(event) => setForm((current) => ({ ...current, investigationNotes: event.target.value }))} /></FormField>
+        <FormField label="Root Cause / Confirmed Cause" span="lg:col-span-2"><textarea className={`${inputClass} min-h-28`} value={form.confirmedCause} onChange={(event) => setForm((current) => ({ ...current, confirmedCause: event.target.value }))} /></FormField>
         <FormField label="Engineering Responsibility Category" span="lg:col-span-2" help="Engineering may update the operator's initial assessment. Every change is logged.">
           <div className="grid gap-2 md:grid-cols-2">{activeResponsibilities.map((name) => { const description = responsibilityDefinitions.find(([item]) => item === name)?.[1] || 'Administrator-configured initial assessment category.'; return <label key={name} className="rounded-md border border-factory-line p-3 dark:border-slate-700"><span className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={form.responsibilityCategories.includes(name)} onChange={() => setForm((current) => ({ ...current, responsibilityCategories: current.responsibilityCategories.includes(name) ? current.responsibilityCategories.filter((item) => item !== name) : [...current.responsibilityCategories, name] }))} /> {name}</span><span className="mt-1 block text-xs text-slate-500">{description}</span></label>; })}</div>
         </FormField>
         <FormField label="Photos and Attachments" span="lg:col-span-2">
           <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className={inputClass} onChange={(event) => setForm((current) => ({ ...current, attachmentNames: [...event.target.files].map((file) => file.name) }))} />
         </FormField>
+        <FormField label="Engineering Closure Date and Time"><input type="datetime-local" className={inputClass} value={form.engineeringClosureDateTime} onChange={(event) => setForm((current) => ({ ...current, engineeringClosureDateTime: event.target.value }))} /></FormField>
+        <FormField label="Closed By"><select className={inputClass} value={form.closedBy} onChange={(event) => setForm((current) => ({ ...current, closedBy: event.target.value }))}><option value="">Select employee</option>{getActiveEmployees().map((name) => <option key={name}>{name}</option>)}</select></FormField>
+        <FormField label="Closure Reason" span="lg:col-span-2"><textarea className={`${inputClass} min-h-24`} value={form.closureReason} onChange={(event) => setForm((current) => ({ ...current, closureReason: event.target.value }))} /></FormField>
       </div>
       <div className="rounded-md border border-factory-line bg-factory-panel p-4 dark:border-slate-700 dark:bg-slate-800">
         <h3 className="font-semibold text-factory-ink dark:text-white">AI Analysis</h3>
@@ -3269,7 +3316,7 @@ export function DowntimeCase() {
               <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300">
                 AI-generated analysis is preliminary and must not be treated as a confirmed root cause. Final findings must be reviewed and approved by Engineering or the responsible department.
               </div>
-              <AiAnalysisPanel record={record} />
+              <AiAnalysisPanel record={record} onRecordUpdate={setCaseOverride} />
             </div>
           ) : null}
 

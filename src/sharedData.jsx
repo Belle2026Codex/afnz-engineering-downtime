@@ -13,6 +13,8 @@ const defaults = {
   productionImpacts: [],
   responsibilityCategories: [],
   shiftOptions: []
+  ,dailyOperatingHours: [],
+  deletedRecords: []
 };
 
 let snapshot = { ...defaults, users: [], currentUser: null };
@@ -26,6 +28,7 @@ const keyMap = {
   'afnz-production-impact-options-v1': 'productionImpacts',
   'afnz-responsibility-categories-v1': 'responsibilityCategories',
   'afnz-shift-options-v1': 'shiftOptions'
+  ,'afnz-daily-operating-hours-v1': 'dailyOperatingHours'
 };
 
 function emit() {
@@ -67,6 +70,16 @@ export async function createSharedDowntime(record) {
   snapshot = { ...snapshot, downtimeRecords: [result.record, ...snapshot.downtimeRecords] };
   emit();
   return result.record;
+}
+
+export async function saveDailyOperatingHours(payload) {
+  await api('/api/operating-hours', { method: 'PUT', body: JSON.stringify(payload) });
+  return refreshSharedData();
+}
+
+export async function softDeleteSharedDowntime(reference, deletionReason) {
+  await api(`/api/downtime/${encodeURIComponent(reference)}/delete`, { method: 'POST', body: JSON.stringify({ deletionReason }) });
+  return refreshSharedData();
 }
 
 export async function uploadSharedAttachments(reference, files) {

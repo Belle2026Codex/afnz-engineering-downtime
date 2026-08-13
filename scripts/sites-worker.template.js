@@ -30,6 +30,8 @@ async function schema(db) {
     `CREATE INDEX IF NOT EXISTS idx_audit_reference ON audit_events(downtime_reference, created_at)`,
     `CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, downtime_reference TEXT NOT NULL, body TEXT NOT NULL, created_by_id TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, downtime_reference TEXT NOT NULL, file_name TEXT NOT NULL, content_type TEXT, object_key TEXT, uploaded_by_id TEXT NOT NULL, uploaded_at TEXT NOT NULL)`
+    ,`CREATE TABLE IF NOT EXISTS operating_hours (operation_date TEXT NOT NULL, department TEXT NOT NULL, hours REAL NOT NULL, note TEXT, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(operation_date,department))`
+    ,`CREATE TABLE IF NOT EXISTS operating_hours_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, operation_date TEXT NOT NULL, department TEXT NOT NULL, previous_hours REAL, new_hours REAL NOT NULL, changed_by TEXT NOT NULL, changed_at TEXT NOT NULL, reason TEXT)`
   ];
   for (const statement of statements) await db.prepare(statement).run();
   for (const [key, value] of Object.entries(masterSeeds)) {
@@ -99,7 +101,24 @@ async function apiHandler(request, env, user, url) {
     const { results: stateRows } = await env.DB.prepare(`SELECT key,value_json FROM app_state`).all();
     const state = Object.fromEntries(stateRows.map((row) => [row.key, parse(row.value_json, [])]));
     const users = user.role === 'System Administrator' ? (await env.DB.prepare(`SELECT user_id AS id,email,display_name AS name,role,active FROM app_users ORDER BY display_name`).all()).results.map((item) => ({ ...item, active: Boolean(item.active) })) : [];
-    return json({ ...state, downtimeRecords: records, users, currentUser: user });
+    const dailyOperatingHours = (await env.DB.prepare(`SELECT operation_date AS date,department,hours,note,updated_by AS updatedBy,updated_at AS updatedAt FROM operating_hours ORDER BY operation_date DESC,department`).all()).results;
+    const deletedRecords = user.role === 'System Administrator' ? records.filter((record) => record.deletedAt) : [];
+    return json({ ...state, downtimeRecords: records.filter((record) => !record.deletedAt), deletedRecords, dailyOperatingHours, users, currentUser: user });
+  }
+
+  if (url.pathname === '/api/operating-hours' && request.method === 'PUT') {
+    if (!['Supervisor', 'Engineering Manager', 'System Administrator'].includes(user.role)) return json({ error: 'Supervisor, Engineering Manager, or System Administrator access required.' }, 403);
+    const body = await request.json();
+    const date = String(body.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(body.entries)) return json({ error: 'A valid date and department entries are required.' }, 400);
+    for (const entry of body.entries) {
+      if (!['Production','Packing','Treats','Meats'].includes(entry.department) || Number(entry.hours) < 0 || Number(entry.hours) > 24) return json({ error: 'Scheduled hours must be between 0 and 24.' }, 400);
+      const previous = await env.DB.prepare(`SELECT hours FROM operating_hours WHERE operation_date=? AND department=?`).bind(date, entry.department).first();
+      if (previous && Number(previous.hours) !== Number(entry.hours) && !String(body.reason || '').trim()) return json({ error: 'Reason for Change is required when editing saved hours.' }, 400);
+      await env.DB.prepare(`INSERT INTO operating_hours(operation_date,department,hours,note,updated_by,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(operation_date,department) DO UPDATE SET hours=excluded.hours,note=excluded.note,updated_by=excluded.updated_by,updated_at=excluded.updated_at`).bind(date, entry.department, Number(entry.hours), String(entry.note || ''), user.name, now()).run();
+      if (previous && Number(previous.hours) !== Number(entry.hours)) await env.DB.prepare(`INSERT INTO operating_hours_audit(operation_date,department,previous_hours,new_hours,changed_by,changed_at,reason) VALUES(?,?,?,?,?,?,?)`).bind(date, entry.department, Number(previous.hours), Number(entry.hours), user.name, now(), String(body.reason || '')).run();
+    }
+    return json({ ok: true });
   }
 
   if (url.pathname === '/api/downtime' && request.method === 'POST') {
@@ -162,6 +181,23 @@ async function apiHandler(request, env, user, url) {
     await env.DB.prepare(`INSERT INTO attachments(id,downtime_reference,file_name,content_type,object_key,uploaded_by_id,uploaded_at) VALUES(?,?,?,?,?,?,?)`).bind(id, reference, file.name, file.type || '', objectKey, user.id, now()).run();
     await audit(env.DB, reference, user, 'Attachment Added', 'Attachments', '', file.name, '');
     return json({ id, name: file.name }, 201);
+  }
+
+  const deletionMatch = url.pathname.match(/^\/api\/downtime\/([^/]+)\/delete$/);
+  if (deletionMatch && request.method === 'POST') {
+    if (user.role !== 'System Administrator') return json({ error: 'System Administrator access required.' }, 403);
+    const reference = decodeURIComponent(deletionMatch[1]);
+    const row = await env.DB.prepare(`SELECT * FROM downtime_records WHERE reference=?`).bind(reference).first();
+    if (!row) return json({ error: 'Downtime record not found.' }, 404);
+    const { deletionReason } = await request.json();
+    if (!String(deletionReason || '').trim()) return json({ error: 'Deletion Reason is required.' }, 400);
+    const record = parse(row.data_json, {});
+    if (record.deletedAt) return json({ error: 'This record is already deleted.' }, 409);
+    const deletedAt = now();
+    const updated = { ...record, deletedAt, deletedBy: user.name, deletionReason: String(deletionReason).trim() };
+    await env.DB.prepare(`UPDATE downtime_records SET data_json=?,version=version+1,updated_by_id=?,updated_by_email=?,updated_at=? WHERE reference=?`).bind(JSON.stringify(updated), user.id, user.email, deletedAt, reference).run();
+    await audit(env.DB, reference, user, 'Record Soft Deleted', 'Deleted', 'Active', 'Deleted', deletionReason);
+    return json({ ok: true });
   }
 
   const attachmentDownload = url.pathname.match(/^\/api\/attachments\/([^/]+)$/);
